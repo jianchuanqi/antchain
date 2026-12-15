@@ -268,9 +268,41 @@ export class AntChainLedgerAdapter implements LedgerPort {
       throw new Error("Pending anchor lacks receipt verification context");
     }
     const response = await this.receipts.queryReceipt(anchor.requestId);
+    // Both normalizers discard the gateway request reference. Check it before
+    // interpreting either success or failure, including JSON string receipts.
+    const data = parseReceiptData(response.data);
+    const expected = anchor.receiptVerification;
+    if (
+      data && (
+        ("requestId" in data && data.requestId !== anchor.requestId) ||
+        ("contractName" in data &&
+          data.contractName !== expected.contractName) ||
+        ("methodSignature" in data &&
+          data.methodSignature !== expected.methodSignature) ||
+        ("eventName" in data && data.eventName !== expected.expectedEvent) ||
+        ("payloadHash" in data && data.payloadHash !== expected.payloadHash)
+      )
+    ) return { ...anchor };
     const receipt = this.receiptNormalizer(response);
     if (receipt.state === "PENDING") return { ...anchor };
+    const values = receipt.state === "CONFIRMED"
+      ? receipt.inputValues
+      : data?.inputValues;
+    if (values !== undefined) {
+      if (
+        !Array.isArray(values) ||
+        !values.every((value) => typeof value === "string")
+      ) return { ...anchor };
+      const { contractName, methodSignature, payloadHash } = expected;
+      const digest = await sha256({ contractName, methodSignature, values });
+      if (normalizeSha256Commitment(digest) !== payloadHash) {
+        return { ...anchor };
+      }
+    }
     if (receipt.state === "FAILED") {
+      // A rollback has no success event to bind it to this operation.
+      // A transaction hash alone is not the submission reference.
+      if (data?.requestId !== anchor.requestId) return { ...anchor };
       return {
         ...anchor,
         status: "FAILED",
@@ -279,28 +311,11 @@ export class AntChainLedgerAdapter implements LedgerPort {
         finalizedAt: new Date().toISOString(),
       };
     }
-    const expected = anchor.receiptVerification;
-    const receiptPayloadHash = normalizeSha256Commitment(
-      await sha256({
-        contractName: receipt.contractName,
-        methodSignature: receipt.methodSignature,
-        values: receipt.inputValues,
-      }),
-    );
     const matches = receipt.contractName === expected.contractName &&
       receipt.methodSignature === expected.methodSignature &&
-      receipt.eventName === expected.expectedEvent &&
-      receiptPayloadHash === expected.payloadHash;
-    if (!matches) {
-      return {
-        ...anchor,
-        status: "FAILED",
-        failureCode: "RECEIPT_MISMATCH",
-        failureMessage:
-          "Final receipt does not match the fixed contract, method, event, and payload commitment",
-        finalizedAt: receipt.finalizedAt,
-      };
-    }
+      receipt.eventName === expected.expectedEvent && values !== undefined;
+    // Unbound evidence cannot establish that the requested action failed.
+    if (!matches) return { ...anchor };
     return {
       ...anchor,
       transactionId: receipt.transactionHash,

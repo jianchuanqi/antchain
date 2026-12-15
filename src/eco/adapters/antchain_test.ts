@@ -166,7 +166,7 @@ Deno.test("strict final receipt becomes confirmed only after all bindings match"
   assertEquals(receipts.requests, ["gateway-request-1"]);
 });
 
-Deno.test("a final receipt with the wrong event or payload is failed, not confirmed", async () => {
+Deno.test("a final receipt with the wrong event or payload stays pending", async () => {
   const { adapter, receipts } = adapterFixture();
   const anchor = await adapter.resumeLabel("EDDL-1");
   const verification = anchor.receiptVerification!;
@@ -185,8 +185,7 @@ Deno.test("a final receipt with the wrong event or payload is failed, not confir
     },
   };
   const reconciled = await adapter.reconcile(anchor);
-  assertEquals(reconciled.status, "FAILED");
-  assertEquals(reconciled.failureCode, "RECEIPT_MISMATCH");
+  assertEquals(reconciled, anchor);
   assertEquals(reconciled.transactionId, anchor.transactionId);
 
   receipts.response = {
@@ -204,8 +203,7 @@ Deno.test("a final receipt with the wrong event or payload is failed, not confir
     },
   };
   const payloadMismatch = await adapter.reconcile(anchor);
-  assertEquals(payloadMismatch.status, "FAILED");
-  assertEquals(payloadMismatch.failureCode, "RECEIPT_MISMATCH");
+  assertEquals(payloadMismatch, anchor);
 });
 
 Deno.test("an explicit final contract failure maps to FAILED", async () => {
@@ -216,6 +214,7 @@ Deno.test("an explicit final contract failure maps to FAILED", async () => {
     data: {
       finality: "FINAL",
       executionStatus: "REVERTED",
+      requestId: anchor.requestId,
       failureCode: "UNAUTHORIZED",
       failureMessage: "role check failed",
     },

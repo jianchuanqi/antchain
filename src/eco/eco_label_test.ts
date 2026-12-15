@@ -1,4 +1,6 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
+import { createLegacyAntChainReceiptNormalizer } from "./adapters/antchain-legacy-receipt.ts";
+import { AntChainLedgerAdapter } from "./adapters/antchain.ts";
 import { createApp } from "../server.ts";
 import {
   DevHeaderViewerResolver,
@@ -54,12 +56,12 @@ const product = {
   sensitiveFields: ["energy"],
 };
 
-async function issuedService(): Promise<
+async function issuedService(ledger = new MemoryLedgerAdapter()): Promise<
   { service: EcoLabelService; labelId: string }
 > {
   const service = new EcoLabelService(
     new LocalDeterministicSandbox(),
-    new MemoryLedgerAdapter(),
+    ledger,
     "https://verify.example",
   );
   await service.registerAlgorithm(algorithm);
@@ -309,3 +311,133 @@ Deno.test("list APIs are role filtered and never expose product attributes", asy
   );
   assertEquals(publicList.status, 403);
 });
+
+Deno.test("revocation stays pending on mismatch and reconciles the same request", async () => {
+  const ledger = new ConfirmingLedger();
+  const { service, labelId } = await issuedService(ledger);
+  await service.reconcileLabelLedger(labelId);
+  let inputValues: string[] = [];
+  let eventName = "WrongEvent";
+  let requestId = "test-request";
+  const requests: string[] = [];
+  const adapter = new AntChainLedgerAdapter(
+    {
+      callMethod(params) {
+        inputValues = JSON.parse(params.inputParamListStr!);
+        return Promise.resolve({ success: true, data: "test-request" });
+      },
+    },
+    "algorithm-test",
+    "label-test",
+    {
+      queryReceipt(id) {
+        requests.push(id);
+        return Promise.resolve({
+          success: true,
+          data: {
+            finality: "FINAL",
+            executionStatus: "SUCCESS",
+            requestId,
+            transactionHash: "b".repeat(64),
+            blockHeight: 42,
+            finalizedAt: "2026-08-11T08:02:00.000Z",
+            contractName: "label-test",
+            methodSignature: "revokeLabel(string,string)",
+            eventName,
+            inputValues,
+          },
+        });
+      },
+    },
+  );
+  ledger.revokeLabel = adapter.revokeLabel.bind(adapter);
+  ledger.reconcile = adapter.reconcile.bind(adapter);
+  const pending = await service.revokeLabel(labelId, "test");
+  const unresolved = await service.reconcileLabelLedger(labelId);
+  assertEquals(unresolved.status, "PENDING_REVOCATION");
+  assertEquals(unresolved.pendingLedgerAction, "REVOKE");
+  assertEquals((await service.verify(labelId)).status, "PENDING_REVOCATION");
+  eventName = pending.ledgerAnchor.receiptVerification!.expectedEvent;
+  requestId = "other";
+  assertEquals(
+    (await service.reconcileLabelLedger(labelId)).status,
+    "PENDING_REVOCATION",
+  );
+  requestId = "test-request";
+  assertEquals((await service.reconcileLabelLedger(labelId)).status, "REVOKED");
+  assertEquals(requests, ["test-request", "test-request", "test-request"]);
+});
+
+for (const legacy of [false, true]) {
+  Deno.test(`revocation only accepts a matching failure (${legacy ? "legacy" : "strict"})`, async () => {
+    const ledger = new ConfirmingLedger();
+    const { service, labelId } = await issuedService(ledger);
+    await service.reconcileLabelLedger(labelId);
+    const failure = legacy
+      ? {
+        txFinish: true,
+        txSuccess: false,
+        hash: "c".repeat(64),
+        blockNumber: 9001,
+        result: 0,
+        code: 0,
+        logs: [],
+      }
+      : { finality: "FINAL", executionStatus: "REVERTED" };
+    let data: unknown;
+    const requests: string[] = [];
+    const adapter = new AntChainLedgerAdapter(
+      {
+        callMethod: () =>
+          Promise.resolve({ success: true, data: { requestId: "A" } }),
+      },
+      "algorithm-test",
+      "label-test",
+      {
+        queryReceipt(id) {
+          requests.push(id);
+          return Promise.resolve({ success: true, data });
+        },
+      },
+      legacy
+        ? createLegacyAntChainReceiptNormalizer({
+          algorithmRegistry: {
+            name: "algorithm-test",
+            identity: "a".repeat(64),
+          },
+          ecoLabelRegistry: { name: "label-test", identity: "b".repeat(64) },
+          blockTimestampUnit: "milliseconds",
+        })
+        : undefined,
+    );
+    ledger.revokeLabel = adapter.revokeLabel.bind(adapter);
+    ledger.reconcile = adapter.reconcile.bind(adapter);
+    const pending = await service.revokeLabel(labelId, "test");
+    const conflicts = [
+      { ...failure, requestId: "B" },
+      failure,
+      { ...failure, requestId: "A", payloadHash: "other" },
+      { ...failure, requestId: "A", eventName: "other" },
+      JSON.stringify({ ...failure, requestId: "B", contractName: "other" }),
+      { ...failure, requestId: "A", contractName: "other" },
+      { ...failure, requestId: "A", methodSignature: "other" },
+      { ...failure, requestId: "A", inputValues: ["other"] },
+    ];
+    for (data of conflicts) {
+      const label = await service.reconcileLabelLedger(labelId);
+      assertEquals(label.status, "PENDING_REVOCATION");
+      assertEquals(label.pendingLedgerAction, "REVOKE");
+      assertEquals(label.ledgerAnchor, pending.ledgerAnchor);
+      assertEquals(
+        (await service.verify(labelId)).status,
+        "PENDING_REVOCATION",
+      );
+    }
+    data = { ...failure, requestId: "A" };
+    const label = await service.reconcileLabelLedger(labelId);
+    assertEquals(label.status, "ACTIVE");
+    assertEquals(label.ledgerAnchor.status, "FAILED");
+    assertEquals(label.pendingLedgerAction, undefined);
+    assertEquals(requests, Array(conflicts.length + 1).fill("A"));
+  });
+}
