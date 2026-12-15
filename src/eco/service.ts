@@ -34,6 +34,11 @@ export class EcoLabelService {
   private readonly tasks = new Map<string, EvaluationTask>();
   private readonly labels = new Map<string, EcoLabel>();
 
+  // A thrown submission may have reached the ledger. Reuse the original ID.
+  private readonly issueAttempts = new Map<
+    string,
+    { id: string; requestedAt: string }
+  >();
   private readonly pendingIssues = new Map<
     string,
     { expiresAt?: string; result: Promise<EcoLabel> }
@@ -171,19 +176,6 @@ export class EcoLabelService {
       return "result" in existing ? existing.result : existing;
     }
 
-    const result = this.issueNewLabel(taskId, expiresAt);
-    this.pendingIssues.set(taskId, { expiresAt, result });
-    try {
-      return await result;
-    } finally {
-      this.pendingIssues.delete(taskId);
-    }
-  }
-
-  private async issueNewLabel(
-    taskId: string,
-    expiresAt?: string,
-  ): Promise<EcoLabel> {
     const task = this.requireTask(taskId);
     if (task.status !== "COMPLETED" || !task.result || !task.evidence) {
       throw new Error("Only a completed evaluation can be issued");
@@ -192,18 +184,49 @@ export class EcoLabelService {
     if (algorithm.status !== "ACTIVE") {
       throw new Error(`Algorithm ${algorithm.id} is not active`);
     }
-    const requestedAt = now();
+    const currentTime = now();
     const expiry = expiryInstant(expiresAt);
     if (expiry !== undefined) {
-      if (!Number.isFinite(expiry) || expiry <= Date.parse(requestedAt)) {
+      if (!Number.isFinite(expiry) || expiry <= Date.parse(currentTime)) {
         throw new Error(
           "expiresAt must be a valid time later than the issuance time",
         );
       }
     }
-    const id = `ECO-${
-      crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()
-    }`;
+    const attempt = this.issueAttempts.get(taskId) ?? {
+      id: `ECO-${
+        crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()
+      }`,
+      requestedAt: currentTime,
+    };
+    this.issueAttempts.set(taskId, attempt);
+    const result = this.issueNewLabel(
+      { ...task, result: task.result, evidence: task.evidence },
+      algorithm,
+      attempt,
+      expiresAt,
+      expiry,
+    );
+    this.pendingIssues.set(taskId, { expiresAt, result });
+    try {
+      const label = await result;
+      this.issueAttempts.delete(taskId);
+      return label;
+    } finally {
+      this.pendingIssues.delete(taskId);
+    }
+  }
+
+  private async issueNewLabel(
+    task:
+      & EvaluationTask
+      & Required<Pick<EvaluationTask, "result" | "evidence">>,
+    algorithm: AlgorithmVersion,
+    { id, requestedAt }: { id: string; requestedAt: string },
+    expiresAt?: string,
+    expiry?: number,
+  ): Promise<EcoLabel> {
+    const taskId = task.id;
     const ledgerAnchor = await this.ledger.issueLabel({
       labelId: id,
       taskId,

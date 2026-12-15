@@ -102,6 +102,10 @@ export class LocalDeterministicSandbox implements SandboxPort {
 
 /** In-memory ledger emits pending local demonstration anchors for tests only. */
 export class MemoryLedgerAdapter implements LedgerPort {
+  private readonly issues = new Map<
+    string,
+    { command: string; anchor: Promise<LedgerAnchor> }
+  >();
   readonly anchors: LedgerAnchor[] = [];
   private async anchor(
     contract: LedgerAnchor["contract"],
@@ -135,25 +139,26 @@ export class MemoryLedgerAdapter implements LedgerPort {
       status: algorithm.status,
     });
   }
-  issueLabel(
-    label: {
-      labelId: string;
-      taskId: string;
-      algorithmId: string;
-      algorithmHash: string;
-      inputHash: string;
-      resultHash: string;
-      evidenceHash: string;
-      authorizationHash: string;
-      proofHash: string;
-      authorizationAssurance:
-        | "DEVELOPMENT_SELF_ASSERTED"
-        | "VERIFIED_DATA_USE_GRANT";
-      computeAssurance: "LOCAL_DETERMINISTIC" | "VERIFIED_TCS";
-      expiresAtEpochMs: number;
-    },
+  async issueLabel(
+    label: Parameters<LedgerPort["issueLabel"]>[0],
   ): Promise<LedgerAnchor> {
-    return this.anchor("EcoLabelRegistry", label);
+    const command = canonicalJson(label);
+    const existing = this.issues.get(label.taskId);
+    if (existing) {
+      if (existing.command !== command) {
+        throw new Error("Conflicting issuance for this task");
+      }
+      return existing.anchor;
+    }
+    const anchor = this.anchor("EcoLabelRegistry", label);
+    this.issues.set(label.taskId, { command, anchor });
+    try {
+      return await anchor;
+    } catch (error) {
+      // anchor() can fail while hashing, before the memory write.
+      this.issues.delete(label.taskId);
+      throw error;
+    }
   }
   suspendLabel(labelId: string): Promise<LedgerAnchor> {
     return this.anchor("EcoLabelRegistry", { labelId, action: "SUSPEND" });

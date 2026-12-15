@@ -384,3 +384,83 @@ Deno.test("failed issuance is shared, isolated by task and retryable", async () 
   assertEquals(attempts, 2);
   assertEquals(ledger.anchors.length - before, 2);
 });
+
+for (const invalid of ["bad", "2000-01-01"]) {
+  for (const invalidFirst of [true, false]) {
+    Deno.test(`invalid expiry ${invalid} first=${invalidFirst} cannot block valid issuance`, async () => {
+      const { service, ledger, complete } = await issuanceFixture();
+      const a = await complete();
+      const b = await complete();
+      const before = ledger.anchors.length;
+      const requests = invalidFirst
+        ? [invalid, undefined]
+        : [undefined, invalid];
+      const results = await Promise.allSettled([
+        ...requests.map((expiry) => service.issueLabel(a, expiry)),
+        service.issueLabel(b),
+        service.issueLabel(a),
+      ]);
+      const [bad, good] = invalidFirst ? results : [results[1], results[0]];
+      assert(
+        bad.status === "rejected" && bad.reason.message.includes("expiresAt"),
+      );
+      assert(good.status === "fulfilled");
+      assertEquals(good.value.taskId, a);
+      assert(results[2].status === "fulfilled");
+      assertEquals(results[2].value.taskId, b);
+      assert(results[3].status === "fulfilled");
+      assertEquals(results[3].value.id, good.value.id);
+      assertEquals((await service.issueLabel(a)).id, good.value.id);
+      assertEquals(ledger.anchors.length - before, 2);
+    });
+  }
+}
+
+Deno.test("retry after a lost memory ledger response recovers the original issuance", async () => {
+  const { service, ledger, complete } = await issuanceFixture();
+  const id = await complete();
+  const before = ledger.anchors.length;
+  const issue = ledger.issueLabel.bind(ledger);
+  let originalId = "";
+  ledger.issueLabel = async (command) => {
+    const anchor = await issue(command);
+    if (!originalId) {
+      originalId = command.labelId;
+      throw new Error("lost response");
+    }
+    return anchor;
+  };
+  await assertRejects(() => service.issueLabel(id), Error, "lost response");
+  assertEquals(ledger.anchors.length - before, 1);
+  await assertRejects(
+    () => service.issueLabel(id, "2099-01-01"),
+    Error,
+    "Conflicting",
+  );
+  const retries = await Promise.all(
+    Array.from({ length: 10 }, () => service.issueLabel(id)),
+  );
+  for (const retry of retries) {
+    assertEquals(retry.id, originalId);
+    assertEquals(retry.ledgerAnchor, ledger.anchors[before]);
+    assertEquals(retry.status, "PENDING_CHAIN");
+  }
+  assertEquals(ledger.anchors.length - before, 1);
+});
+
+Deno.test("failure before writing does not reserve the original expiry", async () => {
+  const { service, ledger, complete } = await issuanceFixture();
+  const id = await complete();
+  const before = ledger.anchors.length;
+  const issue = ledger.issueLabel.bind(ledger);
+  ledger.issueLabel = () => Promise.reject(new Error("before write"));
+  await assertRejects(
+    () => service.issueLabel(id, "2099-01-01"),
+    Error,
+    "before write",
+  );
+  ledger.issueLabel = issue;
+  const retry = await service.issueLabel(id);
+  assertEquals(retry.expiresAt, undefined);
+  assertEquals(ledger.anchors.length - before, 1);
+});
