@@ -464,3 +464,77 @@ Deno.test("failure before writing does not reserve the original expiry", async (
   assertEquals(retry.expiresAt, undefined);
   assertEquals(ledger.anchors.length - before, 1);
 });
+
+for (const changedFirst of [true, false]) {
+  Deno.test(`lost issuance response with competing expiries, changed first=${changedFirst}`, async () => {
+    const { service, ledger, complete } = await issuanceFixture();
+    const id = await complete();
+    const before = ledger.anchors.length;
+    const original = "2099-01-01T00:00:00Z";
+    const changed = "2099-01-01T00:00:00.001Z";
+    const issue = ledger.issueLabel.bind(ledger);
+    let originalId = "";
+    ledger.issueLabel = async (command) => {
+      originalId = command.labelId;
+      await issue(command);
+      throw new Error("lost response");
+    };
+    await assertRejects(
+      () => service.issueLabel(id, original),
+      Error,
+      "lost response",
+    );
+    ledger.issueLabel = issue;
+
+    const order = changedFirst ? [changed, original] : [original, changed];
+    const results = await Promise.allSettled(
+      [...order, "2099-01-01T08:00:00+08:00"].map((expiry) =>
+        service.issueLabel(id, expiry)
+      ),
+    );
+    const conflict = results[changedFirst ? 0 : 1];
+    assert(
+      conflict.status === "rejected" &&
+        conflict.reason.message.includes("Conflicting"),
+    );
+    for (const recovered of [results[changedFirst ? 1 : 0], results[2]]) {
+      assert(recovered.status === "fulfilled");
+      assertEquals(recovered.value.id, originalId);
+      assertEquals(recovered.value.ledgerAnchor, ledger.anchors[before]);
+      assertEquals(recovered.value.status, "PENDING_CHAIN");
+    }
+    await assertRejects(
+      () => service.issueLabel(id, changed),
+      Error,
+      "Conflicting",
+    );
+    assertEquals((await service.issueLabel(id, original)).id, originalId);
+    assertEquals(ledger.anchors.length - before, 1);
+  });
+}
+
+Deno.test("an unknown retry failure cannot authorize a competing expiry", async () => {
+  const { service, ledger, complete } = await issuanceFixture();
+  const id = await complete();
+  const before = ledger.anchors.length;
+  const issue = ledger.issueLabel.bind(ledger);
+  let calls = 0;
+  ledger.issueLabel = () => {
+    calls++;
+    return Promise.reject(new Error("unknown outcome"));
+  };
+  await assertRejects(() => service.issueLabel(id), Error, "unknown outcome");
+  await Promise.all([
+    assertRejects(
+      () => service.issueLabel(id, "2099-01-01"),
+      Error,
+      "unknown outcome",
+    ),
+    assertRejects(() => service.issueLabel(id), Error, "Conflicting"),
+  ]);
+  assertEquals(calls, 2);
+  assertEquals(ledger.anchors.length, before);
+  ledger.issueLabel = issue;
+  await service.issueLabel(id);
+  assertEquals(ledger.anchors.length - before, 1);
+});

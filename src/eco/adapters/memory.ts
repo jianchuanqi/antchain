@@ -1,3 +1,4 @@
+import { RecordedIssuanceConflict } from "../issuance-conflict.ts";
 import { canonicalJson, rounded, sha256 } from "../hash.ts";
 import {
   LedgerPort,
@@ -104,7 +105,7 @@ export class LocalDeterministicSandbox implements SandboxPort {
 export class MemoryLedgerAdapter implements LedgerPort {
   private readonly issues = new Map<
     string,
-    { command: string; anchor: Promise<LedgerAnchor> }
+    { command: string; expiryMs: number; anchor: Promise<LedgerAnchor> }
   >();
   readonly anchors: LedgerAnchor[] = [];
   private async anchor(
@@ -146,12 +147,16 @@ export class MemoryLedgerAdapter implements LedgerPort {
     const existing = this.issues.get(label.taskId);
     if (existing) {
       if (existing.command !== command) {
-        throw new Error("Conflicting issuance for this task");
+        throw new RecordedIssuanceConflict(existing.expiryMs);
       }
       return existing.anchor;
     }
     const anchor = this.anchor("EcoLabelRegistry", label);
-    this.issues.set(label.taskId, { command, anchor });
+    this.issues.set(label.taskId, {
+      command,
+      expiryMs: label.expiresAtEpochMs,
+      anchor,
+    });
     try {
       return await anchor;
     } catch (error) {

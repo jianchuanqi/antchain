@@ -1,3 +1,4 @@
+import { RecordedIssuanceConflict } from "./issuance-conflict.ts";
 import { sha256 } from "./hash.ts";
 import { LedgerPort, SandboxPort } from "./ports.ts";
 import {
@@ -171,6 +172,20 @@ export class EcoLabelService {
       [...this.labels.values()].find((label) => label.taskId === taskId);
     if (existing) {
       if (expiryInstant(existing.expiresAt) !== expiryInstant(expiresAt)) {
+        // During recovery the first retry may itself conflict with a prior
+        // write. Only the recorded expiry can justify retrying the full command.
+        if (pending && this.issueAttempts.has(taskId)) {
+          try {
+            await pending.result;
+          } catch (error) {
+            if (
+              error instanceof RecordedIssuanceConflict &&
+              error.recordedExpiryMs === (expiryInstant(expiresAt) ?? 0)
+            ) {
+              return this.issueLabel(taskId, expiresAt);
+            }
+          }
+        }
         throw new Error("Conflicting expiresAt for this task");
       }
       return "result" in existing ? existing.result : existing;
@@ -199,7 +214,6 @@ export class EcoLabelService {
       }`,
       requestedAt: currentTime,
     };
-    this.issueAttempts.set(taskId, attempt);
     const result = this.issueNewLabel(
       { ...task, result: task.result, evidence: task.evidence },
       algorithm,
@@ -212,6 +226,9 @@ export class EcoLabelService {
       const label = await result;
       this.issueAttempts.delete(taskId);
       return label;
+    } catch (error) {
+      this.issueAttempts.set(taskId, attempt);
+      throw error;
     } finally {
       this.pendingIssues.delete(taskId);
     }
