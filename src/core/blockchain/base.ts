@@ -17,27 +17,14 @@ export function generateUUID(): string {
   return crypto.randomUUID();
 }
 
-/**
- * Log request details for debugging
- * @param url API endpoint URL
- * @param method HTTP method
- * @param headers Request headers
- * @param body Request body
- */
-export function logRequest(url: string, method: string, headers: Record<string, string>, body?: any): void {
-  console.debug(`🚀 Request: ${method} ${url}`);
-  console.debug('Headers:', headers);
-  if (body) console.debug('Body:', body);
+// Keep the public arguments for callers, but log only known HTTP metadata.
+export function logRequest(_url: string, method: string, _headers: Record<string, string>, _body?: any): void {
+  const known = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE)$/i.test(method);
+  console.debug(`🚀 Request: ${known ? method : 'OTHER'}`);
 }
 
-/**
- * Log response details for debugging
- * @param status HTTP status code
- * @param body Response body
- */
-export function logResponse(status: number, body: any): void {
+export function logResponse(status: number, _body: any): void {
   console.debug(`📬 Response: ${status}`);
-  console.debug('Body:', body);
 }
 
 /**
