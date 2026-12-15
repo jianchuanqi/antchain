@@ -529,3 +529,41 @@ Deno.test("event commitments and independent task read remain consistent", async
   assertEquals(parsed.args.resultHash, commitments.resultHash);
   assertEquals(parsed.args.payloadDigest, byTask.payloadDigest);
 });
+
+for (const action of ["suspendLabel", "resumeLabel"] as const) {
+  Deno.test(`${action} requires an unexpired label before explicit expiry`, async () => {
+    const contract = await deploy();
+    await registerAndActivate(contract);
+    const block = await provider.getBlock("latest");
+    assert(block);
+    const input = { ...request(action), expiresAt: block.timestamp + 120 };
+    await (await contract.connect(issuer).issueLabel(
+      ...issueArgs(input),
+      txOptions,
+    )).wait();
+    const operator = contract.connect(lifecycle);
+    if (action === "resumeLabel") {
+      await (await operator.suspendLabel(input.labelId, txOptions)).wait();
+    }
+
+    // Mine exact timestamps and simulate against each block without changing state.
+    const attempt = () => operator[action].staticCall(input.labelId);
+    for (const offset of [-1, 0, 1]) {
+      const timestamp = input.expiresAt + offset;
+      await provider.send("evm_mine", [timestamp]);
+      const latest = await provider.send("eth_getBlockByNumber", [
+        "latest",
+        false,
+      ]);
+      assertEquals(Number(latest.timestamp), timestamp);
+      if (offset < 0) {
+        await attempt();
+      } else {
+        const error = await assertRejects(attempt);
+        assertEquals((error as { reason: string }).reason, "INVALID_EXPIRY");
+      }
+    }
+    await (await contract.expireLabel(input.labelId, txOptions)).wait();
+    assertEquals((await contract.getLabel(input.labelId)).status, 5n);
+  });
+}

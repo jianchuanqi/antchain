@@ -643,6 +643,10 @@ contract EcoDesignLabelRegistryV1 {
     ) internal {
         bytes32 labelKey = keyOf(labelId);
         LabelRecord storage record = requireLabel(labelKey);
+        require(
+            record.expiresAt == 0 || record.expiresAt > block.timestamp,
+            "INVALID_EXPIRY"
+        );
         if (record.status == nextStatus) return;
         require(record.status == requiredStatus, "INVALID_TRANSITION");
         LabelStatus oldStatus = record.status;
