@@ -40,6 +40,14 @@ async function run(...responses: unknown[]) {
 
 for (
   const [name, inputs] of Object.entries({
+    "JSONP": [
+      new Response(JSON.stringify({ success: true, data: instance }), {
+        headers: { "content-type": "application/jsonp" },
+      }),
+      instance,
+      page,
+      sample,
+    ],
     "non-JSON": [new Response("not JSON")],
     "HTTP error": [
       Response.json({ success: true, data: instance }, { status: 500 }),
@@ -75,9 +83,16 @@ for (
 }
 
 Deno.test("TCS samples only the requested instance from mixed results", async () => {
-  const { response, sampled } = await run(instance, instance, {
-    dataList: [other, result],
-  }, sample);
+  const { response, sampled } = await run(
+    Response.json({ success: true, data: instance }, {
+      headers: { "content-type": "Application/JSON; charset=utf-8" },
+    }),
+    instance,
+    {
+      dataList: [other, result],
+    },
+    sample,
+  );
   assertEquals(response.success, true);
   assertEquals(sampled, ["wanted"]);
 });

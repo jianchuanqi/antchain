@@ -214,6 +214,7 @@ Deno.test("an explicit final contract failure maps to FAILED", async () => {
     data: {
       finality: "FINAL",
       executionStatus: "REVERTED",
+      requestId: anchor.requestId,
       failureCode: "UNAUTHORIZED",
       failureMessage: "role check failed",
     },

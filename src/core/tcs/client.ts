@@ -260,7 +260,9 @@ export class TcsClient {
       });
 
       const contentType = response.headers.get("content-type") || "";
-      if (contentType.toLowerCase().includes("application/json")) {
+      if (
+        contentType.split(";", 1)[0].trim().toLowerCase() === "application/json"
+      ) {
         const body = await response.json().catch(() => null);
         if (
           body?.success === false || (response.ok && body?.success === true)
