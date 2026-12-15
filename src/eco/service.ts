@@ -16,6 +16,8 @@ import {
 const privilegedRoles: ViewerRole[] = ["evaluator", "regulator", "admin"];
 const now = () => new Date().toISOString();
 
+const expiryInstant = (value?: string) => value ? Date.parse(value) : undefined;
+
 export interface RegisterAlgorithmInput {
   id: string;
   version: string;
@@ -31,6 +33,11 @@ export class EcoLabelService {
   private readonly algorithms = new Map<string, AlgorithmVersion>();
   private readonly tasks = new Map<string, EvaluationTask>();
   private readonly labels = new Map<string, EcoLabel>();
+
+  private readonly pendingIssues = new Map<
+    string,
+    { expiresAt?: string; result: Promise<EcoLabel> }
+  >();
 
   constructor(
     private readonly sandbox: SandboxPort,
@@ -154,21 +161,40 @@ export class EcoLabelService {
   }
 
   async issueLabel(taskId: string, expiresAt?: string): Promise<EcoLabel> {
+    const pending = this.pendingIssues.get(taskId);
+    const existing = pending ??
+      [...this.labels.values()].find((label) => label.taskId === taskId);
+    if (existing) {
+      if (expiryInstant(existing.expiresAt) !== expiryInstant(expiresAt)) {
+        throw new Error("Conflicting expiresAt for this task");
+      }
+      return "result" in existing ? existing.result : existing;
+    }
+
+    const result = this.issueNewLabel(taskId, expiresAt);
+    this.pendingIssues.set(taskId, { expiresAt, result });
+    try {
+      return await result;
+    } finally {
+      this.pendingIssues.delete(taskId);
+    }
+  }
+
+  private async issueNewLabel(
+    taskId: string,
+    expiresAt?: string,
+  ): Promise<EcoLabel> {
     const task = this.requireTask(taskId);
     if (task.status !== "COMPLETED" || !task.result || !task.evidence) {
       throw new Error("Only a completed evaluation can be issued");
     }
-    const existing = [...this.labels.values()].find((label) =>
-      label.taskId === taskId
-    );
-    if (existing) return existing;
     const algorithm = this.requireAlgorithm(task.algorithmId);
     if (algorithm.status !== "ACTIVE") {
       throw new Error(`Algorithm ${algorithm.id} is not active`);
     }
     const requestedAt = now();
-    if (expiresAt) {
-      const expiry = Date.parse(expiresAt);
+    const expiry = expiryInstant(expiresAt);
+    if (expiry !== undefined) {
       if (!Number.isFinite(expiry) || expiry <= Date.parse(requestedAt)) {
         throw new Error(
           "expiresAt must be a valid time later than the issuance time",
@@ -203,7 +229,7 @@ export class EcoLabelService {
       computeAssurance: task.evidence.sandboxType === "TCS"
         ? "VERIFIED_TCS"
         : "LOCAL_DETERMINISTIC",
-      expiresAtEpochMs: expiresAt ? Date.parse(expiresAt) : 0,
+      expiresAtEpochMs: expiry ?? 0,
     });
     const label: EcoLabel = {
       id,

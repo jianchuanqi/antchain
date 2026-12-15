@@ -309,3 +309,78 @@ Deno.test("list APIs are role filtered and never expose product attributes", asy
   );
   assertEquals(publicList.status, 403);
 });
+
+async function issuanceFixture(ledger = new MemoryLedgerAdapter()) {
+  const service = new EcoLabelService(new LocalDeterministicSandbox(), ledger);
+  await service.registerAlgorithm(algorithm);
+  await service.setAlgorithmStatus(algorithm.id, "ACTIVE");
+  const complete = async () => {
+    const task = await service.submitEvaluation(product, algorithm.id);
+    await service.executeTask(task.id);
+    return task.id;
+  };
+  return { service, ledger, complete };
+}
+
+for (const count of [1, 10, 100]) {
+  Deno.test(`same task with ${count} issuance requests creates one anchor`, async () => {
+    const { service, ledger, complete } = await issuanceFixture();
+    const id = await complete();
+    const before = ledger.anchors.length;
+    const labels = await Promise.all(
+      Array.from({ length: count }, () => service.issueLabel(id)),
+    );
+    assertEquals(new Set(labels.map((label) => label.id)).size, 1);
+    assertEquals(labels[0].status, "PENDING_CHAIN");
+    assertEquals(await service.issueLabel(id), labels[0]);
+    assertEquals(ledger.anchors.length - before, 1);
+  });
+}
+
+Deno.test("issuance compares expiry instants and rejects conflicting retries", async () => {
+  const { service, ledger, complete } = await issuanceFixture();
+  const id = await complete();
+  const before = ledger.anchors.length;
+  const first = service.issueLabel(id, "2099-01-01T00:00:00Z");
+  const same = service.issueLabel(id, "2099-01-01T08:00:00+08:00");
+  await assertRejects(() => service.issueLabel(id), Error, "expiresAt");
+  assertEquals(await same, await first);
+  await assertRejects(
+    () => service.issueLabel(id, "2099-02-01T00:00:00Z"),
+    Error,
+    "expiresAt",
+  );
+  assertEquals(ledger.anchors.length - before, 1);
+});
+
+Deno.test("failed issuance is shared, isolated by task and retryable", async () => {
+  const ledger = new MemoryLedgerAdapter();
+  const { service, complete } = await issuanceFixture(ledger);
+  const a = await complete();
+  const b = await complete();
+  const before = ledger.anchors.length;
+  const issue = ledger.issueLabel.bind(ledger);
+  let attempts = 0;
+  ledger.issueLabel = (command) => {
+    if (command.taskId === a && ++attempts === 1) {
+      return Promise.reject(new Error("synthetic failure"));
+    }
+    return issue(command);
+  };
+  const other = service.issueLabel(b);
+  await Promise.all(
+    Array.from({ length: 10 }, () =>
+      assertRejects(
+        () => service.issueLabel(a),
+        Error,
+        "synthetic failure",
+      )),
+  );
+  assertEquals(attempts, 1);
+  assertEquals((await other).taskId, b);
+  const retry = await service.issueLabel(a);
+  assertEquals(retry.taskId, a);
+  assert(retry.id !== (await other).id);
+  assertEquals(attempts, 2);
+  assertEquals(ledger.anchors.length - before, 2);
+});
