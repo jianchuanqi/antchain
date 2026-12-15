@@ -291,16 +291,8 @@ export class AntChainLedgerAdapter implements LedgerPort {
       receipt.methodSignature === expected.methodSignature &&
       receipt.eventName === expected.expectedEvent &&
       receiptPayloadHash === expected.payloadHash;
-    if (!matches) {
-      return {
-        ...anchor,
-        status: "FAILED",
-        failureCode: "RECEIPT_MISMATCH",
-        failureMessage:
-          "Final receipt does not match the fixed contract, method, event, and payload commitment",
-        finalizedAt: receipt.finalizedAt,
-      };
-    }
+    // Unbound evidence cannot establish that the requested action failed.
+    if (!matches) return { ...anchor };
     return {
       ...anchor,
       transactionId: receipt.transactionHash,

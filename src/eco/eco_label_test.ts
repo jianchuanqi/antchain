@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
+import { AntChainLedgerAdapter } from "./adapters/antchain.ts";
 import { createApp } from "../server.ts";
 import {
   DevHeaderViewerResolver,
@@ -54,12 +55,12 @@ const product = {
   sensitiveFields: ["energy"],
 };
 
-async function issuedService(): Promise<
+async function issuedService(ledger = new MemoryLedgerAdapter()): Promise<
   { service: EcoLabelService; labelId: string }
 > {
   const service = new EcoLabelService(
     new LocalDeterministicSandbox(),
-    new MemoryLedgerAdapter(),
+    ledger,
     "https://verify.example",
   );
   await service.registerAlgorithm(algorithm);
@@ -308,4 +309,64 @@ Deno.test("list APIs are role filtered and never expose product attributes", asy
     new Request("http://test.local/api/eco/labels"),
   );
   assertEquals(publicList.status, 403);
+});
+
+Deno.test("revocation stays pending on mismatch and reconciles the same request", async () => {
+  const ledger = new ConfirmingLedger();
+  const { service, labelId } = await issuedService(ledger);
+  await service.reconcileLabelLedger(labelId);
+  let inputValues: string[] = [];
+  let eventName = "WrongEvent";
+  const requests: string[] = [];
+  const adapter = new AntChainLedgerAdapter(
+    {
+      callMethod(params) {
+        inputValues = JSON.parse(params.inputParamListStr!);
+        return Promise.resolve({ success: true, data: "test-request" });
+      },
+    },
+    "algorithm-test",
+    "label-test",
+    {
+      queryReceipt(id) {
+        requests.push(id);
+        return Promise.resolve({
+          success: true,
+          data: {
+            finality: "FINAL",
+            executionStatus: "SUCCESS",
+            transactionHash: "b".repeat(64),
+            blockHeight: 42,
+            finalizedAt: "2026-08-11T08:02:00.000Z",
+            contractName: "label-test",
+            methodSignature: "revokeLabel(string,string)",
+            eventName,
+            inputValues,
+          },
+        });
+      },
+    },
+  );
+  ledger.revokeLabel = adapter.revokeLabel.bind(adapter);
+  ledger.reconcile = adapter.reconcile.bind(adapter);
+  const pending = await service.revokeLabel(labelId, "test");
+  const unresolved = await service.reconcileLabelLedger(labelId);
+  assertEquals(unresolved.status, "PENDING_REVOCATION");
+  assertEquals(unresolved.pendingLedgerAction, "REVOKE");
+  assertEquals((await service.verify(labelId)).status, "PENDING_REVOCATION");
+  eventName = pending.ledgerAnchor.receiptVerification!.expectedEvent;
+  assertEquals((await service.reconcileLabelLedger(labelId)).status, "REVOKED");
+  assertEquals(requests, ["test-request", "test-request"]);
+});
+
+Deno.test("explicit final revocation failure restores the previous label status", async () => {
+  const ledger = new ConfirmingLedger();
+  const { service, labelId } = await issuedService(ledger);
+  await service.reconcileLabelLedger(labelId);
+  await service.revokeLabel(labelId, "test");
+  ledger.reconcile = (anchor) =>
+    Promise.resolve({ ...anchor, status: "FAILED" });
+  const label = await service.reconcileLabelLedger(labelId);
+  assertEquals(label.status, "ACTIVE");
+  assertEquals(label.pendingLedgerAction, undefined);
 });

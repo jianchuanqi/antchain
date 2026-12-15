@@ -260,15 +260,23 @@ export class TcsClient {
       });
 
       const contentType = response.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        return await response.json();
+      if (contentType.toLowerCase().includes("application/json")) {
+        const body = await response.json().catch(() => null);
+        if (
+          body?.success === false || (response.ok && body?.success === true)
+        ) {
+          return body;
+        }
+      } else {
+        await response.body?.cancel();
       }
 
-      const text = await response.text();
       return {
-        success: response.ok,
-        errorCode: response.ok ? null : String(response.status),
-        errorMsg: text,
+        success: false,
+        errorCode: response.ok
+          ? "TCS_INVALID_RESPONSE"
+          : String(response.status),
+        errorMsg: "Invalid or unsuccessful TCS response",
       };
     } finally {
       clearTimeout(timeout);
