@@ -221,12 +221,66 @@ function escapeHtml(value: unknown): string {
 /** Public QR landing page. It only consumes the public projection from the service. */
 export function createEcoVerificationPage(service: EcoLabelService) {
   const router = new Hono();
+  const page = (content: string) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>生态设计数字标识验证</title>
+<style>
+body{margin:0;color:#202928;background:#fff;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:640px;margin:auto;padding:clamp(20px,5vw,48px) 20px}
+header,small,footer,dt{color:#52605f;font-size:14px}
+header{padding-bottom:12px;border-bottom:2px solid #1e6653}
+h1{font-size:20px;margin:20px 0 12px}
+h2{font-size:16px;margin:24px 0 4px}
+p,dl,ul{margin:0}
+small{display:block;font-variant-numeric:tabular-nums}
+ul{list-style:none;padding:0}
+li,.status{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid #d7dfdd}
+.status strong{text-align:right;min-width:0}
+.status span{flex:none}
+strong,summary{color:#1e6653}
+.warn{color:#884900}
+.bad{color:#a12b23}
+details{margin:16px 0;border-block:1px solid #c7d2d0}
+summary{cursor:pointer;padding:12px 0;font-weight:600}
+summary:hover{background:#f1f6f4}
+summary:focus-visible{outline:3px solid #1e6653;outline-offset:4px}
+details dl{padding-top:16px}
+dd{margin:0 0 12px;font:14px/1.6 ui-monospace,monospace}
+</style></head><body><main>
+<header>生态设计数字标识查验</header>
+${content}
+</main></body></html>`;
   router.get("/:labelId", async (c) => {
     try {
       const data = await service.verify(c.req.param("labelId"));
-      const checks = Object.entries(data.verification).map(([name, valid]) =>
-        `<li>${valid ? "✓" : "✗"} ${escapeHtml(name)}</li>`
-      ).join("");
+      const statusText = {
+        PENDING_CHAIN: "等待上链确认",
+        ACTIVE: "已启用",
+        PENDING_REVOCATION: "撤销待确认",
+        REVOKED: "已撤销",
+        EXPIRED: "已过期",
+        SUSPENDED: "已暂停",
+        CHAIN_FAILED: "上链失败",
+      }[data.status];
+      const statusTone = data.status === "ACTIVE"
+        ? ""
+        : data.status.startsWith("PENDING") ? "warn" : "bad";
+      const checkNames = {
+        inputCommitment: "输入数据摘要",
+        algorithmCommitment: "算法摘要",
+        resultCommitment: "结果摘要",
+        evidenceHashConsistent: "证据一致性",
+        ledgerConfirmed: "链上确认",
+      };
+      const checks = Object.entries(data.verification).map(([name, valid]) => {
+        const label = checkNames[name as keyof typeof checkNames] ?? name;
+        const result = name === "ledgerConfirmed"
+          ? valid ? "已确认" : "未确认"
+          : valid ? "通过" : "未通过";
+        const tone = valid ? "" : name === "ledgerConfirmed" ? "warn" : "bad";
+        return `<li><span>${escapeHtml(label)}</span><strong class="${tone}">${result}</strong></li>`;
+      }).join("");
       const ledgerExplanation = data.ledger.network === "local-memory-ledger"
         ? "本地演示记录（非真实上链）"
         : data.ledger.status === "PENDING"
@@ -234,28 +288,31 @@ export function createEcoVerificationPage(service: EcoLabelService) {
         : data.ledger.status === "FAILED"
         ? "链上执行失败"
         : "链上存证已确认";
-      const html =
-        `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>生态设计数字标识验证</title><style>body{font:16px system-ui;max-width:760px;margin:32px auto;padding:0 16px;color:#15332b}main{border:1px solid #cddbd5;border-radius:12px;padding:24px}dt{font-weight:700}dd{margin:4px 0 16px;word-break:break-all}.ok{color:#176b45}</style></head><body><main><h1>生态设计数字标识</h1><p class="ok">当前状态：${
-          escapeHtml(data.status)
-        }</p><dl><dt>产品</dt><dd>${
-          escapeHtml(data.productName)
-        }</dd><dt>算法版本</dt><dd>${escapeHtml(data.algorithm.name)} · ${
-          escapeHtml(data.algorithm.version)
-        }</dd><dt>沙箱证明</dt><dd>${escapeHtml(data.sandbox.sandboxType)} · ${
-          escapeHtml(data.sandbox.evidenceHash)
-        }</dd><dt>链上存证</dt><dd>${escapeHtml(data.ledger.network)} · ${
-          escapeHtml(data.ledger.contract)
-        } · ${escapeHtml(data.ledger.transactionId)} (${
-          escapeHtml(data.ledger.status)
-        }) · ${
-          escapeHtml(ledgerExplanation)
-        }</dd><dt>完整性校验及链上确认</dt><dd><ul>${checks}</ul></dd></dl><p>本页不展示企业原始数据；链上仅锚定数据、算法、结果和证据的摘要。</p></main></body></html>`;
-      return c.html(html);
+      const ledgerTone = data.ledger.status === "FAILED"
+        ? "bad"
+        : data.verification.ledgerConfirmed ? "" : "warn";
+      return c.html(page(`
+<h1>${escapeHtml(data.productName)}</h1>
+<div class="status"><span>标识状态</span><strong class="${statusTone}">${escapeHtml(statusText)}<small>${escapeHtml(data.status)}</small></strong></div>
+<div class="status"><span>存证状态</span><strong class="${ledgerTone}">${escapeHtml(ledgerExplanation)}</strong></div>
+<h2>完整性校验及链上确认</h2>
+<small>算法版本 · ${escapeHtml(data.algorithm.name)} · ${escapeHtml(data.algorithm.version)}</small>
+<ul>${checks}</ul>
+<details><summary>核对沙箱证明与链上存证</summary>
+<dl>
+<dt>沙箱类型</dt><dd>${escapeHtml(data.sandbox.sandboxType)}</dd>
+<dt>证据摘要</dt><dd>${escapeHtml(data.sandbox.evidenceHash)}</dd>
+<dt>网络</dt><dd>${escapeHtml(data.ledger.network)}</dd>
+<dt>合约</dt><dd>${escapeHtml(data.ledger.contract)}</dd>
+<dt>交易编号</dt><dd>${escapeHtml(data.ledger.transactionId)}</dd>
+<dt>存证状态码</dt><dd>${escapeHtml(data.ledger.status)}</dd>
+</dl></details>
+<footer>请核对产品名称和标识状态。链上确认仅涉及摘要存证，不代表标识当前有效。本页不展示企业原始数据。</footer>`));
     } catch (error) {
       return c.html(
-        `<!doctype html><title>未找到标识</title><p>${
-          escapeHtml(error instanceof Error ? error.message : "Not found")
-        }</p>`,
+        page(`<h1 class="bad">未找到标识</h1>
+<p>${escapeHtml(error instanceof Error ? error.message : "Not found")}</p>
+<p>请核对查验地址，或重新扫描产品上的二维码。</p>`),
         Status.NotFound,
       );
     }
