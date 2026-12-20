@@ -221,10 +221,10 @@ function escapeHtml(value: unknown): string {
 /** Public QR landing page. It only consumes the public projection from the service. */
 export function createEcoVerificationPage(service: EcoLabelService) {
   const router = new Hono();
-  const page = (content: string) => `<!doctype html>
+  const page = (content: string, title = "生态设计数字标识验证") => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>生态设计数字标识验证</title>
+<title>${escapeHtml(title)}</title>
 <style>
 body{margin:0;color:#202928;background:#fff;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
 main{max-width:640px;margin:auto;padding:clamp(20px,5vw,48px) 20px}
@@ -312,7 +312,7 @@ ${content}
       return c.html(
         page(`<h1 class="bad">未找到标识</h1>
 <p>${escapeHtml(error instanceof Error ? error.message : "Not found")}</p>
-<p>请核对查验地址，或重新扫描产品上的二维码。</p>`),
+<p>请核对查验地址，或重新扫描产品上的二维码。</p>`, "未找到标识"),
         Status.NotFound,
       );
     }
