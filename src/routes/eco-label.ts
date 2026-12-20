@@ -226,27 +226,42 @@ export function createEcoVerificationPage(service: EcoLabelService) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
-body{margin:0;color:#202928;background:#fff;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
-main{max-width:640px;margin:auto;padding:clamp(20px,5vw,48px) 20px}
-header,small,footer,dt{color:#52605f;font-size:14px}
-header{padding-bottom:12px;border-bottom:2px solid #1e6653}
-h1{font-size:20px;margin:20px 0 12px}
-h2{font-size:16px;margin:24px 0 4px}
-p,dl,ul{margin:0}
-small{display:block;font-variant-numeric:tabular-nums}
-ul{list-style:none;padding:0}
-li,.status{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid #d7dfdd}
-.status strong{text-align:right;min-width:0}
-.status span{flex:none}
-strong,summary{color:#1e6653}
-.warn{color:#884900}
-.bad{color:#a12b23}
-details{margin:16px 0;border-block:1px solid #c7d2d0}
-summary{cursor:pointer;padding:12px 0;font-weight:600}
-summary:hover{background:#f1f6f4}
-summary:focus-visible{outline:3px solid #1e6653;outline-offset:4px}
-details dl{padding-top:16px}
-dd{margin:0 0 12px;font:14px/1.6 ui-monospace,monospace}
+body {
+  margin:0; background:#fff; color:#1d1d1f; overflow-wrap:anywhere;
+  font:1.0625rem/1.5 -apple-system,BlinkMacSystemFont,system-ui,"PingFang SC",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+main {max-width:44rem; margin:auto; padding:clamp(24px,5vw,56px) 20px}
+header,small,footer,dt,.note {color:#606067; font-size:.875rem}
+h1,h2,strong,summary {font-weight:600}
+h1 {font-size:clamp(1.625rem,4vw,2rem); line-height:1.25; margin:8px 0 24px}
+h2 {font-size:1.25rem; margin:32px 0 4px}
+p {margin:8px 0}
+.overview {
+  display:grid; grid-template-columns:1fr 1fr; gap:16px;
+  padding:20px; background:#f5f5f7; border-radius:12px;
+}
+.status + .status {border-left:1px solid #d2d2d7; padding-left:20px}
+.status span,small {display:block; color:#606067; font-size:.875rem}
+.status strong {display:block; margin-top:4px; font-size:1.1875rem}
+.note {grid-column:1/-1; margin:0}
+strong {color:#18613c}
+.warn {color:#864600}
+.bad {color:#aa2424}
+ul {list-style:none; margin:12px 0 20px; padding:0}
+li {display:flex; justify-content:space-between; gap:16px; padding:10px 0}
+li + li {border-top:1px solid #d2d2d7}
+summary {padding:12px 16px; border-radius:10px; color:#660874; background:#f4edf6; cursor:pointer}
+summary:hover {background:#eee0f1}
+summary:focus-visible {outline:3px solid #660874; outline-offset:4px}
+dl {margin:24px 0 0}
+dd {margin:4px 0 16px; font:.9375rem/1.5 ui-monospace,monospace}
+footer {margin-top:24px}
+::selection {background:#660874; color:white}
+@media (max-width:38rem) {
+  .overview {grid-template-columns:1fr; padding:16px; gap:12px}
+  .status + .status {border:0; border-top:1px solid #d2d2d7; padding:12px 0 0}
+}
 </style></head><body><main>
 <header>生态设计数字标识查验</header>
 ${content}
@@ -293,8 +308,11 @@ ${content}
         : data.verification.ledgerConfirmed ? "" : "warn";
       return c.html(page(`
 <h1>${escapeHtml(data.productName)}</h1>
-<div class="status"><span>标识状态</span><strong class="${statusTone}">${escapeHtml(statusText)}<small>${escapeHtml(data.status)}</small></strong></div>
+<div class="overview">
+<div class="status"><span>标识状态</span><strong class="${statusTone}">${escapeHtml(statusText)}</strong><small>${escapeHtml(data.status)}</small></div>
 <div class="status"><span>存证状态</span><strong class="${ledgerTone}">${escapeHtml(ledgerExplanation)}</strong></div>
+<p class="note">请核对产品名称。摘要上链不代表标识当前有效。</p>
+</div>
 <h2>完整性校验及链上确认</h2>
 <small>算法版本 · ${escapeHtml(data.algorithm.name)} · ${escapeHtml(data.algorithm.version)}</small>
 <ul>${checks}</ul>
@@ -307,12 +325,12 @@ ${content}
 <dt>交易编号</dt><dd>${escapeHtml(data.ledger.transactionId)}</dd>
 <dt>存证状态码</dt><dd>${escapeHtml(data.ledger.status)}</dd>
 </dl></details>
-<footer>请核对产品名称和标识状态。链上确认仅涉及摘要存证，不代表标识当前有效。本页不展示企业原始数据。</footer>`));
+<footer>本页不展示企业原始数据。</footer>`));
     } catch (error) {
       return c.html(
         page(`<h1 class="bad">未找到标识</h1>
-<p>${escapeHtml(error instanceof Error ? error.message : "Not found")}</p>
-<p>请核对查验地址，或重新扫描产品上的二维码。</p>`, "未找到标识"),
+<p>请核对查验地址，或重新扫描产品上的二维码。</p>
+<p class="note">${escapeHtml(error instanceof Error ? error.message : "Not found")}</p>`, "未找到标识"),
         Status.NotFound,
       );
     }
