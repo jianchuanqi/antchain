@@ -1,6 +1,7 @@
 import { Hono, Status } from "../deps.ts";
 import { BlockchainService } from "../services/blockchain.ts";
 import { PrivacyComputeType } from "../core/blockchain/index.ts";
+import { callContract, taskStatus } from "./shared.ts";
 
 const router = new Hono();
 
@@ -107,48 +108,9 @@ router.post("/privacy/tasks/run", async (c) => {
  * 获取隐私计算任务状态
  * GET /api/admin/privacy/tasks/:taskId/status
  */
-router.get("/privacy/tasks/:taskId/status", async (c) => {
-  try {
-    const taskId = c.req.param('taskId');
-    const token = c.req.header('x-antchain-token') || '';
-    
-    if (!taskId) {
-      return c.json({
-        success: false,
-        code: "MISSING_TASK_ID",
-        message: "缺少任务ID"
-      }, Status.BadRequest);
-    }
-    
-    // 调用区块链服务获取任务状态
-    const result = await BlockchainService.getPrivacyTaskStatus(taskId, token, {
-      projectId: c.req.query('projectId'),
-      envId: c.req.query('envId'),
-      appId: c.req.query('appId'),
-      tenantId: c.req.query('tenantId'),
-    });
-    
-    if (result.success) {
-      return c.json({
-        success: true,
-        data: result.data
-      });
-    } else {
-      return c.json({
-        success: false,
-        code: result.code || "STATUS_QUERY_FAILED",
-        message: result.message || "查询任务状态失败"
-      }, Status.InternalServerError);
-    }
-  } catch (error) {
-    console.error("Get task status error:", error);
-    return c.json({
-      success: false,
-      code: "SERVER_ERROR",
-      message: "服务器处理请求时发生错误"
-    }, Status.InternalServerError);
-  }
-});
+router.get("/privacy/tasks/:taskId/status",
+  taskStatus("STATUS_QUERY_FAILED", "查询任务状态失败", "Get task status error:"),
+);
 
 /**
  * 获取隐私计算结果
@@ -298,51 +260,8 @@ router.post("/contracts/deploy", async (c) => {
  * 调用智能合约
  * POST /api/admin/contracts/call
  */
-router.post("/contracts/call", async (c) => {
-  try {
-    const body = await c.req.json();
-    const token = c.req.header('x-antchain-token') || '';
-    
-    // 验证必要字段
-    if (!body.contractName || !body.methodSignature) {
-      return c.json({
-        success: false,
-        code: "MISSING_FIELDS",
-        message: "合约名称和方法签名是必填字段"
-      }, Status.BadRequest);
-    }
-    
-    const callParams = {
-      contractName: body.contractName,
-      methodSignature: body.methodSignature,
-      inputParamListStr: body.inputParams ? JSON.stringify(body.inputParams) : '[]',
-      outputTypes: body.outputTypes || ['string'],
-      isLocalTransaction: body.isLocalTransaction !== false
-    };
-    
-    // 调用区块链服务执行合约方法
-    const result = await BlockchainService.callContract(callParams, token);
-    
-    if (result.success) {
-      return c.json({
-        success: true,
-        data: result.data
-      });
-    } else {
-      return c.json({
-        success: false,
-        code: result.code || "CALL_FAILED",
-        message: result.message || "智能合约调用失败"
-      }, Status.InternalServerError);
-    }
-  } catch (error) {
-    console.error("Call contract error:", error);
-    return c.json({
-      success: false,
-      code: "SERVER_ERROR",
-      message: "服务器处理请求时发生错误"
-    }, Status.InternalServerError);
-  }
-});
+router.post("/contracts/call",
+  callContract("CALL_FAILED", "Call contract error:"),
+);
 
 export { router as adminRouter }; 
