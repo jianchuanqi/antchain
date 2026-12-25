@@ -1,3 +1,4 @@
+import { RecordedIssuanceConflict } from "./issuance-conflict.ts";
 import { sha256 } from "./hash.ts";
 import { LedgerPort, SandboxPort } from "./ports.ts";
 import {
@@ -16,6 +17,8 @@ import {
 const privilegedRoles: ViewerRole[] = ["evaluator", "regulator", "admin"];
 const now = () => new Date().toISOString();
 
+const expiryInstant = (value?: string) => value ? Date.parse(value) : undefined;
+
 export interface RegisterAlgorithmInput {
   id: string;
   version: string;
@@ -31,6 +34,16 @@ export class EcoLabelService {
   private readonly algorithms = new Map<string, AlgorithmVersion>();
   private readonly tasks = new Map<string, EvaluationTask>();
   private readonly labels = new Map<string, EcoLabel>();
+
+  // A thrown submission may have reached the ledger. Reuse the original ID.
+  private readonly issueAttempts = new Map<
+    string,
+    { id: string; requestedAt: string }
+  >();
+  private readonly pendingIssues = new Map<
+    string,
+    { expiresAt?: string; result: Promise<EcoLabel> }
+  >();
 
   constructor(
     private readonly sandbox: SandboxPort,
@@ -154,30 +167,83 @@ export class EcoLabelService {
   }
 
   async issueLabel(taskId: string, expiresAt?: string): Promise<EcoLabel> {
+    const pending = this.pendingIssues.get(taskId);
+    const existing = pending ??
+      [...this.labels.values()].find((label) => label.taskId === taskId);
+    if (existing) {
+      if (expiryInstant(existing.expiresAt) !== expiryInstant(expiresAt)) {
+        // During recovery the first retry may itself conflict with a prior
+        // write. Only the recorded expiry can justify retrying the full command.
+        if (pending && this.issueAttempts.has(taskId)) {
+          try {
+            await pending.result;
+          } catch (error) {
+            if (
+              error instanceof RecordedIssuanceConflict &&
+              error.recordedExpiryMs === (expiryInstant(expiresAt) ?? 0)
+            ) {
+              return this.issueLabel(taskId, expiresAt);
+            }
+          }
+        }
+        throw new Error("Conflicting expiresAt for this task");
+      }
+      return "result" in existing ? existing.result : existing;
+    }
+
     const task = this.requireTask(taskId);
     if (task.status !== "COMPLETED" || !task.result || !task.evidence) {
       throw new Error("Only a completed evaluation can be issued");
     }
-    const existing = [...this.labels.values()].find((label) =>
-      label.taskId === taskId
-    );
-    if (existing) return existing;
     const algorithm = this.requireAlgorithm(task.algorithmId);
     if (algorithm.status !== "ACTIVE") {
       throw new Error(`Algorithm ${algorithm.id} is not active`);
     }
-    const requestedAt = now();
-    if (expiresAt) {
-      const expiry = Date.parse(expiresAt);
-      if (!Number.isFinite(expiry) || expiry <= Date.parse(requestedAt)) {
+    const currentTime = now();
+    const expiry = expiryInstant(expiresAt);
+    if (expiry !== undefined) {
+      if (!Number.isFinite(expiry) || expiry <= Date.parse(currentTime)) {
         throw new Error(
           "expiresAt must be a valid time later than the issuance time",
         );
       }
     }
-    const id = `ECO-${
-      crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()
-    }`;
+    const attempt = this.issueAttempts.get(taskId) ?? {
+      id: `ECO-${
+        crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()
+      }`,
+      requestedAt: currentTime,
+    };
+    const result = this.issueNewLabel(
+      { ...task, result: task.result, evidence: task.evidence },
+      algorithm,
+      attempt,
+      expiresAt,
+      expiry,
+    );
+    this.pendingIssues.set(taskId, { expiresAt, result });
+    try {
+      const label = await result;
+      this.issueAttempts.delete(taskId);
+      return label;
+    } catch (error) {
+      this.issueAttempts.set(taskId, attempt);
+      throw error;
+    } finally {
+      this.pendingIssues.delete(taskId);
+    }
+  }
+
+  private async issueNewLabel(
+    task:
+      & EvaluationTask
+      & Required<Pick<EvaluationTask, "result" | "evidence">>,
+    algorithm: AlgorithmVersion,
+    { id, requestedAt }: { id: string; requestedAt: string },
+    expiresAt?: string,
+    expiry?: number,
+  ): Promise<EcoLabel> {
+    const taskId = task.id;
     const ledgerAnchor = await this.ledger.issueLabel({
       labelId: id,
       taskId,
@@ -203,7 +269,7 @@ export class EcoLabelService {
       computeAssurance: task.evidence.sandboxType === "TCS"
         ? "VERIFIED_TCS"
         : "LOCAL_DETERMINISTIC",
-      expiresAtEpochMs: expiresAt ? Date.parse(expiresAt) : 0,
+      expiresAtEpochMs: expiry ?? 0,
     });
     const label: EcoLabel = {
       id,
