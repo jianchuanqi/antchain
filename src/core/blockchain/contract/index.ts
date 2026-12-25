@@ -9,6 +9,14 @@ import { BlockchainConfig, defaultConfig,blockChainEndpoint } from 'src/config/b
 import { BlockchainAuth } from '../auth/index.ts';
 import { ContractMethodParams, ContractDeployParams } from './types.ts';
 
+function authenticationFailed(): ApiResponse {
+  return {
+    success: false,
+    message: 'Authentication failed',
+    code: 'AUTH_ERROR'
+  };
+}
+
 /**
  * Class for handling blockchain contract operations
  */
@@ -36,18 +44,8 @@ export class BlockchainContract {
     token?: string
   ): Promise<ApiResponse> {
     try {
-      // Get token if not provided
-      if (!token) {
-        const authToken = await this.auth.getToken();
-        if (!authToken) {
-          return {
-            success: false,
-            message: 'Authentication failed',
-            code: 'AUTH_ERROR'
-          };
-        }
-        token = authToken;
-      }
+      token ||= (await this.auth.getToken()) ?? '';
+      if (!token) return authenticationFailed();
 
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
 
@@ -106,18 +104,8 @@ export class BlockchainContract {
     token?: string
   ): Promise<ApiResponse> {
     try {
-      // Get token if not provided
-      if (!token) {
-        const authToken = await this.auth.getToken();
-        if (!authToken) {
-          return {
-            success: false,
-            message: 'Authentication failed',
-            code: 'AUTH_ERROR'
-          };
-        }
-        token = authToken;
-      }
+      token ||= (await this.auth.getToken()) ?? '';
+      if (!token) return authenticationFailed();
 
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
       
@@ -160,17 +148,8 @@ export class BlockchainContract {
    */
   async callWasmContract(token?: string,methodSignature:string='GetName()'): Promise<ApiResponse> {
     try {
-      if (!token) {
-        const authToken = await this.auth.getToken();
-        if (!authToken) {
-          return {
-            success: false,
-            message: 'Authentication failed',
-            code: 'AUTH_ERROR'
-          };
-        }
-        token = authToken;
-      }
+      token ||= (await this.auth.getToken()) ?? '';
+      if (!token) return authenticationFailed();
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
       const orderId = generateUUID();
       console.log('orderId:', orderId);
@@ -218,17 +197,8 @@ export class BlockchainContract {
    */
   async setContractName(token: string, newName: string): Promise<ApiResponse> {
     try {
-      if (!token) {
-        const authToken = await this.auth.getToken();
-        if (!authToken) {
-          return {
-            success: false,
-            message: 'Authentication failed',
-            code: 'AUTH_ERROR'
-          };
-        }
-        token = authToken;
-      }
+      token ||= (await this.auth.getToken()) ?? '';
+      if (!token) return authenticationFailed();
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
       const orderId = generateUUID();
       const requestBody = {
