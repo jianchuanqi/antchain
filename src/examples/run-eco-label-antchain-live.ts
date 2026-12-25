@@ -1,3 +1,9 @@
+import {
+  asRecord,
+  parseRecord,
+  sha256Bytes,
+  sha256Text,
+} from "./eco-label-live.ts";
 import { Buffer } from "node:buffer";
 import {
   CloudCryptoRestProvider,
@@ -78,24 +84,6 @@ interface LiveEvidence {
   failure?: { name: string; message: string };
 }
 
-function asRecord(value: unknown): JsonRecord | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  return value as JsonRecord;
-}
-
-function parseRecord(value: unknown): JsonRecord | undefined {
-  if (typeof value === "string") {
-    try {
-      return asRecord(JSON.parse(value));
-    } catch {
-      return undefined;
-    }
-  }
-  return asRecord(value);
-}
-
 function normalizeHash(value: string): string {
   const normalized = value.startsWith("0x") ? value.slice(2) : value;
   if (!/^[0-9a-fA-F]{64}$/.test(normalized)) {
@@ -127,21 +115,6 @@ function findTransactionHash(value: unknown): string | undefined {
     if (hash) return hash;
   }
   return undefined;
-}
-
-async function sha256Bytes(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    Uint8Array.from(bytes).buffer,
-  );
-  return `sha256:${
-    Array.from(new Uint8Array(digest), (byte) =>
-      byte.toString(16).padStart(2, "0")).join("")
-  }`;
-}
-
-async function sha256Text(value: string): Promise<string> {
-  return await sha256Bytes(new TextEncoder().encode(value));
 }
 
 function safeFailure(error: unknown, config: AntChainLiveConfig) {
