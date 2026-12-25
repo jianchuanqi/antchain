@@ -359,22 +359,7 @@ export class AntChainLedgerAdapter implements LedgerPort {
   }
 
   async issueLabel(
-    label: {
-      labelId: string;
-      taskId: string;
-      algorithmId: string;
-      algorithmHash: string;
-      inputHash: string;
-      resultHash: string;
-      evidenceHash: string;
-      authorizationHash: string;
-      proofHash: string;
-      authorizationAssurance:
-        | "DEVELOPMENT_SELF_ASSERTED"
-        | "VERIFIED_DATA_USE_GRANT";
-      computeAssurance: "LOCAL_DETERMINISTIC" | "VERIFIED_TCS";
-      expiresAtEpochMs: number;
-    },
+    label: Parameters<LedgerPort["issueLabel"]>[0],
   ): Promise<LedgerAnchor> {
     if (label.authorizationAssurance !== "VERIFIED_DATA_USE_GRANT") {
       throw new Error(
@@ -448,22 +433,7 @@ export class AntChainLedgerAdapter implements LedgerPort {
 
   async replaceLabel(
     previousLabelId: string,
-    label: {
-      labelId: string;
-      taskId: string;
-      algorithmId: string;
-      algorithmHash: string;
-      inputHash: string;
-      resultHash: string;
-      evidenceHash: string;
-      authorizationHash: string;
-      proofHash: string;
-      authorizationAssurance:
-        | "DEVELOPMENT_SELF_ASSERTED"
-        | "VERIFIED_DATA_USE_GRANT";
-      computeAssurance: "LOCAL_DETERMINISTIC" | "VERIFIED_TCS";
-      expiresAtEpochMs: number;
-    },
+    label: Parameters<LedgerPort["issueLabel"]>[0],
   ): Promise<LedgerAnchor> {
     if (label.authorizationAssurance !== "VERIFIED_DATA_USE_GRANT") {
       throw new Error(
