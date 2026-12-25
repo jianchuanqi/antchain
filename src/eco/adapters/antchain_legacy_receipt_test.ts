@@ -202,7 +202,7 @@ Deno.test("algorithm mirror event is bound to the label registry and complete so
   ]);
 });
 
-Deno.test("wrong contract identity or missing event is a terminal verification failure", () => {
+Deno.test("wrong contract identity or missing event remains pending", () => {
   const payload = {
     algorithmId: "eddl-v1",
     status: "ACTIVE",
@@ -212,13 +212,31 @@ Deno.test("wrong contract identity or missing event is a terminal verification f
     mapper(receipt({
       logs: [eventLog(LABEL_IDENTITY, "AlgorithmStatusChanged", payload)],
     })),
-    {
-      state: "FAILED",
-      failureCode: "ANTCHAIN_RECEIPT_UNVERIFIABLE",
-      failureMessage:
-        "Terminal receipt has no event bound to the configured contract identity and method payload",
-    },
+    { state: "PENDING" },
   );
+  for (
+    const incomplete of [
+      {},
+      { hash: "" },
+      { blockNumber: -1 },
+    ]
+  ) {
+    assertEquals(mapper(receipt(incomplete)), { state: "PENDING" });
+  }
+});
+
+Deno.test("legacy incomplete execution fields do not establish failure", () => {
+  for (
+    const fields of [
+      { txSuccess: undefined },
+      { result: undefined },
+      { code: undefined },
+      { txSuccess: false, hash: undefined },
+      { txSuccess: true, code: 1 },
+    ]
+  ) {
+    assertEquals(mapper(receipt(fields)), { state: "PENDING" });
+  }
 });
 
 Deno.test("timestamp unit inference rejects counters and distinguishes Unix units", () => {

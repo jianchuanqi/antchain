@@ -6,6 +6,7 @@ import {
   TcsCreateInstanceParams,
   TcsInstanceQueryParams,
   TcsInstanceResult,
+  TcsSampleData,
 } from "./types.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -22,7 +23,11 @@ export class TcsPrivacy {
   ): Promise<ApiResponse> {
     try {
       const result = await this.client.createAppInstance(params);
-      return normalizeTcsResponse(result, "TCS_INSTANCE_CREATE_FAILED");
+      return normalizeTcsResponse(
+        result,
+        "TCS_INSTANCE_CREATE_FAILED",
+        nonBlank(result.data?.instanceId),
+      );
     } catch (error) {
       return toErrorResponse(error, "TCS_INSTANCE_CREATE_ERROR");
     }
@@ -34,7 +39,12 @@ export class TcsPrivacy {
   ): Promise<ApiResponse> {
     try {
       const result = await this.client.queryAppInstance(params, tenantId);
-      return normalizeTcsResponse(result, "TCS_INSTANCE_QUERY_FAILED");
+      return normalizeTcsResponse(
+        result,
+        "TCS_INSTANCE_QUERY_FAILED",
+        result.data?.instanceId === params.instanceId &&
+          nonBlank(result.data?.status),
+      );
     } catch (error) {
       return toErrorResponse(error, "TCS_INSTANCE_QUERY_ERROR");
     }
@@ -46,7 +56,14 @@ export class TcsPrivacy {
   ): Promise<ApiResponse> {
     try {
       const result = await this.client.pageQueryResults(params, tenantId);
-      return normalizeTcsResponse(result, "TCS_RESULT_QUERY_FAILED");
+      return normalizeTcsResponse(
+        result,
+        "TCS_RESULT_QUERY_FAILED",
+        Array.isArray(result.data?.dataList) &&
+          result.data.dataList.every((item) =>
+            item?.instanceId === params.instanceId
+          ),
+      );
     } catch (error) {
       return toErrorResponse(error, "TCS_RESULT_QUERY_ERROR");
     }
@@ -61,7 +78,11 @@ export class TcsPrivacy {
         coDatasetId,
         tenantId,
       );
-      return normalizeTcsResponse(result, "TCS_SAMPLE_QUERY_FAILED");
+      return normalizeTcsResponse(
+        result,
+        "TCS_SAMPLE_QUERY_FAILED",
+        validSample(result.data),
+      );
     } catch (error) {
       return toErrorResponse(error, "TCS_SAMPLE_QUERY_ERROR");
     }
@@ -70,37 +91,29 @@ export class TcsPrivacy {
   async runPrivacyInstanceToResult(
     params: TcsCreateInstanceParams = {},
   ): Promise<ApiResponse> {
+    let instanceId: string | undefined;
     try {
       const scope = this.client.resolveScope(params);
-      const created = await this.client.createAppInstance(params);
-      if (!created.success || !created.data?.instanceId) {
-        return normalizeTcsResponse(created, "TCS_INSTANCE_CREATE_FAILED");
-      }
+      const created = await this.createPrivacyInstance(params);
+      if (!created.success) return created;
 
-      const instanceId = created.data.instanceId;
+      let current: TcsAppInstance = created.data;
+      instanceId = current.instanceId;
       const query = { ...scope, instanceId };
       const deadline = Date.now() + tcsConfig.pollTimeoutMs;
-      let current = created.data;
 
       while (Date.now() < deadline) {
-        const queried = await this.client.queryAppInstance(
-          query,
-          params.tenantId,
-        );
-        if (!queried.success || !queried.data) {
-          return normalizeTcsResponse(queried, "TCS_INSTANCE_QUERY_FAILED");
-        }
+        const queried = await this.queryPrivacyInstance(query, params.tenantId);
+        if (!queried.success) return { ...queried, data: { instanceId } };
 
         current = queried.data;
         if (current.status === "SUCCESS") {
           const result = await this.getSuccessfulResult(query, params.tenantId);
-          const sample = await this.client.sampleDataByCoDatasetId(
+          const sample = await this.sampleResultData(
             result.coDatasetId,
             params.tenantId,
           );
-          if (!sample.success || !sample.data) {
-            return normalizeTcsResponse(sample, "TCS_SAMPLE_QUERY_FAILED");
-          }
+          if (!sample.success) return { ...sample, data: { instanceId } };
           return {
             success: true,
             data: {
@@ -144,7 +157,10 @@ export class TcsPrivacy {
         },
       };
     } catch (error) {
-      return toErrorResponse(error, "TCS_RUN_ERROR");
+      return {
+        ...toErrorResponse(error, "TCS_RUN_ERROR"),
+        data: instanceId ? { instanceId } : undefined,
+      };
     }
   }
 
@@ -159,13 +175,16 @@ export class TcsPrivacy {
       );
     }
 
-    const result =
-      results.data?.dataList?.find((item) => item.status === "SUCCESS") ||
-      results.data?.dataList?.[0];
-    if (!result?.coDatasetId || result.status !== "SUCCESS") {
+    const matching = results.data?.dataList?.filter((item) =>
+      item?.instanceId === params.instanceId
+    );
+    const result = matching?.find((item) =>
+      item.status === "SUCCESS" && nonBlank(item.coDatasetId)
+    );
+    if (!result) {
       throw new Error(
-        summarizeFailedResult(results.data?.dataList) ||
-          "No successful result found",
+        summarizeFailedResult(matching) ||
+          "No successful result found for this instance",
       );
     }
 
@@ -325,6 +344,15 @@ function summarizeDiagnosticData(data: unknown): unknown {
   };
 }
 
+function nonBlank(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function validSample(sample?: TcsSampleData): boolean {
+  return Array.isArray(sample?.data) && sample.data.length > 0 &&
+    sample.data.every((row) => Array.isArray(row) && row.length > 0);
+}
+
 function normalizeTcsResponse<T>(
   response: {
     success: boolean;
@@ -333,8 +361,9 @@ function normalizeTcsResponse<T>(
     data?: T;
   },
   fallbackCode: string,
+  valid: boolean,
 ): ApiResponse<T> {
-  if (response.success) {
+  if (response.success === true && valid) {
     return { success: true, data: response.data };
   }
 
@@ -342,7 +371,7 @@ function normalizeTcsResponse<T>(
     success: false,
     code: response.errorCode || fallbackCode,
     message: response.errorMsg || fallbackCode,
-    data: response.data,
+    data: response.success ? undefined : response.data,
   };
 }
 

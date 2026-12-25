@@ -365,20 +365,17 @@ export function createLegacyAntChainReceiptNormalizer(
     if (!response.success) return { state: "PENDING" };
     const data = parseObject(response.data);
     if (!data || data.txFinish !== true) return { state: "PENDING" };
-    if (data.txSuccess !== true || data.result !== 0 || data.code !== 0) {
-      return executionFailure(data);
-    }
     const hash = transactionHash(data);
     const blockHeight = data.blockNumber;
     if (
       !hash || typeof blockHeight !== "number" ||
       !Number.isSafeInteger(blockHeight) || blockHeight < 0
     ) {
-      return {
-        state: "FAILED",
-        failureCode: "ANTCHAIN_RECEIPT_MALFORMED",
-        failureMessage: "Terminal receipt lacks a valid hash or block height",
-      };
+      return { state: "PENDING" };
+    }
+    if (data.txSuccess === false) return executionFailure(data);
+    if (data.txSuccess !== true || data.result !== 0 || data.code !== 0) {
+      return { state: "PENDING" };
     }
     const logs = Array.isArray(data.logs)
       ? data.logs.map(parseLog).filter((log): log is ParsedLog => Boolean(log))
@@ -412,11 +409,6 @@ export function createLegacyAntChainReceiptNormalizer(
         };
       }
     }
-    return {
-      state: "FAILED",
-      failureCode: "ANTCHAIN_RECEIPT_UNVERIFIABLE",
-      failureMessage:
-        "Terminal receipt has no event bound to the configured contract identity and method payload",
-    };
+    return { state: "PENDING" };
   };
 }
