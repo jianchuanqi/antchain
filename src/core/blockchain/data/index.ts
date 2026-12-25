@@ -34,15 +34,14 @@ export class BlockchainData {
       const responseText = await response.text();
       try {
         const data = JSON.parse(responseText);
-        console.log('data', data);
         return {
           success: data.success ?? true,
           data: data.data,
           message: data.message || successMessage,
           code: data.code || 'SUCCESS'
         };
-      } catch (parseError) {
-        console.error('Error parsing response:', parseError);
+      } catch {
+        console.error('Error parsing response');
         return {
           success: false,
           message: 'Failed to parse response',
@@ -73,7 +72,6 @@ export class BlockchainData {
       // Get token if not provided
       if (!token) {
         const authToken = await this.auth.getToken();
-        console.log('authToken', authToken);
         if (!authToken) {
           return {
             success: false,
@@ -112,8 +110,6 @@ export class BlockchainData {
         // 移除Authorization头部，token现在在请求体中
       };
       
-      console.log('Sending deposit request with params:', JSON.stringify(requestBody, null, 2));
-      
       // Send request
       const response = await fetch(url, {
         method: 'POST',
@@ -121,29 +117,16 @@ export class BlockchainData {
         body: JSON.stringify(requestBody)
       });
 
-      console.log('response', JSON.stringify(response, null, 2));
-      console.log('response', response);
-      
       // 处理响应并提取交易哈希
       const result = await this.processResponse(response, 'Data deposit successful');
       
-      // 记录请求的orderId以便于调试和后期查询
-      if (result.success) {
-        console.log(`Transaction orderId: ${requestBody.orderId}`);
-        // 将orderId作为dataId返回，方便后续查询
-        if (typeof result.data === 'string') {
-          // 如果返回的是字符串，可能是交易哈希，直接将其用作hash
-          console.log(`Transaction hash: ${result.data}`);
-        } else if (!result.data) {
-          // 如果没有返回数据，使用orderId作为可查询的ID
-          result.data = requestBody.orderId;
-        }
+      // Preserve string results (including an empty hash) and fall back only for other falsy values.
+      if (result.success && typeof result.data !== 'string' && !result.data) {
+        result.data = requestBody.orderId;
       }
-      console.log('result', result);
-      
       return result;
     } catch (error) {
-      console.error('Error depositing data:', error);
+      console.error('Error depositing data');
       return {
         success: false,
         message: `Failed to deposit data: ${error instanceof Error ? error.message : String(error)}`,
@@ -219,8 +202,6 @@ export class BlockchainData {
         ...defaultHeaders
       };
       
-      console.log('Sending query request with params:', JSON.stringify(requestBody, null, 2));
-      
       // Send request
       const response = await fetch(url, {
         method: 'POST',
@@ -230,7 +211,7 @@ export class BlockchainData {
       
       return await this.processResponse(response, 'Data query successful');
     } catch (error) {
-      console.error('Error querying data:', error);
+      console.error('Error querying data');
       return {
         success: false,
         message: `Failed to query data: ${error instanceof Error ? error.message : String(error)}`,
@@ -298,12 +279,10 @@ export function parseData(data: string) {
         );
         
         // 解析为JSON对象
-        const originalData = JSON.parse(decodedText);
-        console.log('Original stored data:', originalData);
-        return originalData;
+        return JSON.parse(decodedText);
       }
-    } catch (error) {
-      console.error('Error decoding data:', error);
+    } catch {
+      console.error('Error decoding data');
       return null;
     }
   }

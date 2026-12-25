@@ -75,7 +75,7 @@ async function signData(data: string, privateKey: string): Promise<string> {
     // Convert signature to Base64
     return btoa(String.fromCharCode(...new Uint8Array(signature)));
   } catch (error) {
-    console.error('Signature generation error:', error);
+    console.error('Signature generation error');
     throw error;
   }
 }
@@ -112,17 +112,14 @@ export class BlockchainAuth {
       const envPrivateKey = Deno.env.get('BLOCKCHAIN_PRIVATE_KEY');
       if (envPrivateKey) {
         this.privateKey = envPrivateKey.trim();
-        console.log('Private key loaded successfully from environment variable');
         return;
       }
       
       // If not found in environment, load from file
-      console.log(`Attempting to load private key from file: ${this.keyPath}`);
       const privateKey = await Deno.readTextFile(this.keyPath);
       this.privateKey = privateKey.trim();
-      console.log('Private key loaded successfully from file');
     } catch (error) {
-      console.error('Error loading private key:', error);
+      console.error('Error loading private key');
       throw error;
     }
   }
@@ -174,8 +171,8 @@ export class BlockchainAuth {
         }
       }
       return null;
-    } catch (error) {
-      console.error('Error getting authentication token:', error);
+    } catch {
+      console.error('Error getting authentication token');
       return null;
     }
   }
@@ -218,15 +215,13 @@ export class BlockchainAuth {
       });
       
       if (response.ok) {
-        const responseText = await response.text();
-        console.log(`[getToken] Response: [${responseText}]`);
-        return responseText;
+        return await response.text();
       } else {
-        console.error(`HTTP Error: ${response.status} ${response.statusText}`);
+        console.error(`HTTP Error: ${response.status}`);
         return null;
       }
-    } catch (error) {
-      console.error('Error requesting token:', error);
+    } catch {
+      console.error('Error requesting token');
       return null;
     }
   }
