@@ -959,3 +959,98 @@ for (const immediate of [true, false]) {
     assertEquals((await service.verify(label.id)).issuedAt, label.requestedAt);
   });
 }
+
+for (const delayed of [false, true]) {
+  for (
+    const history of [
+      "missing on submission",
+      "missing on reconciliation",
+      "valid same instant",
+    ]
+  ) {
+    Deno.test(`failed revocation preserves issuance evidence (${history}, delayed=${delayed})`, async () => {
+      const { service, ledger, complete } = await issuanceFixture(
+        new ConfirmingLedger(),
+      );
+      const issued = await service.issueLabel(await complete());
+      const label = await service.reconcileLabelLedger(issued.id);
+      // The former service filled issuedAt from requestedAt or its own clock
+      // when the confirmed issuance anchor lacked a finalization time.
+      const valid = history === "valid same instant";
+      label.issuedAt = history === "missing on reconciliation"
+        ? new Date().toISOString()
+        : label.requestedAt;
+      label.ledgerAnchor.finalizedAt = valid ? label.requestedAt : undefined;
+      const saved = structuredClone(label);
+      const app = createApp(service);
+      const check = async () => {
+        for (const path of ["labels", "verify"]) {
+          const response = await app.request(`/api/eco/${path}/${label.id}`);
+          const { data } = await response.json();
+          assertEquals(data.status, valid ? "ACTIVE" : "PENDING_CHAIN");
+          assertEquals(data.issuedAt, valid ? saved.issuedAt : undefined);
+          assertEquals(data.ledger.status, "FAILED");
+          assertEquals(data.verification.ledgerConfirmed, false);
+          assertEquals(data.verification.evidenceHashConsistent, true);
+        }
+        const page = await app.request(`/verify/${label.id}`);
+        assertEquals(page.status, 200);
+        assert(
+          (await page.text()).includes(valid ? "ACTIVE" : "PENDING_CHAIN"),
+        );
+      };
+      assertEquals(
+        (await service.verify(label.id)).status,
+        valid ? "ACTIVE" : "PENDING_CHAIN",
+      );
+      const original = ledger.revokeLabel.bind(ledger);
+      const fail = (anchor: LedgerAnchor): LedgerAnchor => ({
+        ...anchor,
+        network: "test",
+        status: "FAILED",
+        finalizedAt: new Date().toISOString(),
+      });
+      if (!delayed) {
+        ledger.revokeLabel = async (id, reason) =>
+          fail(await original(id, reason));
+      }
+      const confirm = ledger.reconcile.bind(ledger);
+      ledger.reconcile = (anchor) => Promise.resolve(fail(anchor));
+      for (let i = 0; i < 2; i++) {
+        const attempt = await service.revokeLabel(label.id, "test");
+        if (delayed) {
+          assertEquals(attempt.status, "PENDING_REVOCATION");
+          await service.reconcileLabelLedger(label.id);
+        }
+        await check();
+      }
+      ledger.revokeLabel = original;
+      ledger.reconcile = confirm;
+      await service.revokeLabel(label.id, "test");
+      const revoked = await service.reconcileLabelLedger(label.id);
+      assertEquals(revoked.status, "REVOKED");
+      assertEquals(revoked.evidence, saved.evidence);
+      assertEquals(label, saved);
+    });
+  }
+}
+
+Deno.test("pending and failed issuance never authorize a revocation retry", async () => {
+  const { service, ledger, complete } = await issuanceFixture();
+  const label = await service.issueLabel(await complete());
+  const before = ledger.anchors.length;
+  const reject = () =>
+    assertRejects(
+      () => service.revokeLabel(label.id, "test"),
+      Error,
+      "Only an issued label",
+    );
+  await reject();
+  ledger.reconcile = (anchor) =>
+    Promise.resolve({ ...anchor, status: "FAILED" });
+  const failed = await service.reconcileLabelLedger(label.id);
+  assertEquals(failed.status, "CHAIN_FAILED");
+  assertEquals((await service.verify(label.id)).status, "CHAIN_FAILED");
+  await reject();
+  assertEquals(ledger.anchors.length, before);
+});

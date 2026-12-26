@@ -327,12 +327,22 @@ export class EcoLabelService {
       if (label.revocationReason === reason) return label;
       throw new Error("A different revocation is already pending");
     }
+    // A legacy issuance awaiting time verification may already have had
+    // a failed revocation. Permit its existing retry, never a pending issue.
+    const retryRevocation = label.ledgerAnchor.status === "FAILED" &&
+      label.pendingLedgerAction === undefined && !!label.revocationReason;
     if (
-      label.status === "PENDING_CHAIN" || label.status === "CHAIN_FAILED"
+      (label.status === "PENDING_CHAIN" && !retryRevocation) ||
+      label.status === "CHAIN_FAILED"
     ) {
       throw new Error("Only an issued label can be revoked");
     }
-    const previousStatus = label.status;
+    // The revocation anchor will replace the issuance anchor. Carry forward
+    // a missing proof through either failure path, without freezing expiry.
+    const previousStatus = label.status === "ACTIVE" &&
+        this.verificationStatus(label) === "PENDING_CHAIN"
+      ? "PENDING_CHAIN"
+      : label.status;
     const ledgerAnchor = await this.ledger.revokeLabel(
       label.id,
       await sha256({ reason }),
@@ -389,7 +399,7 @@ export class EcoLabelService {
     } else if (label.pendingLedgerAction === "ISSUE") {
       status = "CHAIN_FAILED";
     } else {
-      status = label.statusBeforePendingLedgerAction || "ACTIVE";
+      status = label.statusBeforePendingLedgerAction ?? "PENDING_CHAIN";
     }
     const updated: EcoLabel = {
       ...label,
@@ -512,31 +522,7 @@ export class EcoLabelService {
     return await this.publicView(label, this.requireTask(label.taskId));
   }
 
-  private async publicView(
-    label: EcoLabel,
-    task: EvaluationTask,
-  ): Promise<PublicLabelView> {
-    const algorithm = this.requireAlgorithm(label.algorithmId);
-    const verifyUrl = `${this.publicBaseUrl.replace(/\/$/, "")}/verify/${
-      encodeURIComponent(label.id)
-    }`;
-    const expectedAlgorithmHash = await sha256({
-      id: algorithm.id,
-      version: algorithm.version,
-      name: algorithm.name,
-      ...(algorithm.schemeId ? { schemeId: algorithm.schemeId } : {}),
-      metrics: algorithm.metrics,
-    });
-    const expectedEvidenceHash = await sha256({
-      taskId: label.evidence.taskId,
-      sandboxType: label.evidence.sandboxType,
-      sandboxInstanceId: label.evidence.sandboxInstanceId,
-      inputHash: label.evidence.inputHash,
-      algorithmHash: label.evidence.algorithmHash,
-      resultHash: label.evidence.resultHash,
-      startedAt: label.evidence.startedAt,
-      completedAt: label.evidence.completedAt,
-    });
+  private verificationStatus(label: EcoLabel): LabelStatus {
     // Old records may predate the validation above. Do not rewrite the
     // stored label or infer revocation/expiry from an invalid time.
     let status = label.status;
@@ -562,7 +548,38 @@ export class EcoLabelService {
         );
       }
     }
-    const unverified = label.status === "ACTIVE" && status === "PENDING_CHAIN";
+    return status;
+  }
+
+  private async publicView(
+    label: EcoLabel,
+    task: EvaluationTask,
+  ): Promise<PublicLabelView> {
+    const algorithm = this.requireAlgorithm(label.algorithmId);
+    const verifyUrl = `${this.publicBaseUrl.replace(/\/$/, "")}/verify/${
+      encodeURIComponent(label.id)
+    }`;
+    const expectedAlgorithmHash = await sha256({
+      id: algorithm.id,
+      version: algorithm.version,
+      name: algorithm.name,
+      ...(algorithm.schemeId ? { schemeId: algorithm.schemeId } : {}),
+      metrics: algorithm.metrics,
+    });
+    const expectedEvidenceHash = await sha256({
+      taskId: label.evidence.taskId,
+      sandboxType: label.evidence.sandboxType,
+      sandboxInstanceId: label.evidence.sandboxInstanceId,
+      inputHash: label.evidence.inputHash,
+      algorithmHash: label.evidence.algorithmHash,
+      resultHash: label.evidence.resultHash,
+      startedAt: label.evidence.startedAt,
+      completedAt: label.evidence.completedAt,
+    });
+    const status = this.verificationStatus(label);
+    const unverified = status === "PENDING_CHAIN" ||
+      (status === "PENDING_REVOCATION" &&
+        label.statusBeforePendingLedgerAction === "PENDING_CHAIN");
     const ledgerStatus = unverified && label.ledgerAnchor.status === "CONFIRMED"
       ? "PENDING"
       : label.ledgerAnchor.status;
