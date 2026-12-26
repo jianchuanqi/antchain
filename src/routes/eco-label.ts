@@ -296,21 +296,38 @@ ${content}
         const tone = valid ? "" : name === "ledgerConfirmed" ? "warn" : "bad";
         return `<li><span>${escapeHtml(label)}</span><strong class="${tone}">${result}</strong></li>`;
       }).join("");
-      const ledgerExplanation = data.ledger.network === "local-memory-ledger"
-        ? "本地演示记录（非真实上链）"
-        : data.ledger.status === "PENDING"
-        ? "链上提交待确认"
-        : data.ledger.status === "FAILED"
-        ? "链上执行失败"
-        : "链上存证已确认";
+      const local = data.ledger.network === "local-memory-ledger";
+      let ledgerExplanation: string;
+      if (data.ledger.status === "FAILED") {
+        // Only issuance and revocation write this service's label anchor.
+        // A failed revocation preserves the original issuance time and status.
+        if (local) {
+          ledgerExplanation = "本地演示存证失败（非真实上链）";
+        } else if (data.status === "CHAIN_FAILED" && !data.issuedAt) {
+          ledgerExplanation = "签发失败";
+        } else if (
+          (data.status === "ACTIVE" || data.status === "EXPIRED") &&
+          data.issuedAt && Number.isFinite(Date.parse(data.issuedAt))
+        ) {
+          ledgerExplanation = "撤销失败";
+        } else {
+          ledgerExplanation = "存证失败，操作类型不明";
+        }
+      } else {
+        ledgerExplanation = local
+          ? "本地演示记录（非真实上链）"
+          : data.ledger.status === "PENDING"
+          ? "链上提交待确认"
+          : "链上存证已确认";
+      }
       const ledgerTone = data.ledger.status === "FAILED"
         ? "bad"
         : data.verification.ledgerConfirmed ? "" : "warn";
       return c.html(page(`
 <h1>${escapeHtml(data.productName)}</h1>
 <div class="overview">
-<div class="status"><span>标识状态</span><strong class="${statusTone}">${escapeHtml(statusText)}</strong><small>${escapeHtml(data.status)}</small></div>
-<div class="status"><span>存证状态</span><strong class="${ledgerTone}">${escapeHtml(ledgerExplanation)}</strong></div>
+<div class="status"><span>当前标识状态</span><strong class="${statusTone}">${escapeHtml(statusText)}</strong><small>${escapeHtml(data.status)}</small></div>
+<div class="status"><span>本次存证结果</span><strong class="${ledgerTone}">${escapeHtml(ledgerExplanation)}</strong></div>
 <p class="note">请核对产品名称。摘要上链不代表标识当前有效。</p>
 </div>
 <h2>完整性校验及链上确认</h2>
