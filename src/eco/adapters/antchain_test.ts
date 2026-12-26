@@ -258,3 +258,40 @@ Deno.test("strict mapper treats malformed success-shaped data as pending", () =>
     { state: "PENDING" },
   );
 });
+
+Deno.test("a matching strict receipt still needs a real non-future timestamp", async () => {
+  const { adapter, contract, receipts } = adapterFixture();
+  const anchor = await adapter.expireLabel("EDDL-1");
+  const verification = anchor.receiptVerification!;
+  const receipt = {
+    finality: "FINAL",
+    executionStatus: "SUCCESS",
+    transactionHash: H,
+    blockHeight: 123,
+    contractName: verification.contractName,
+    methodSignature: verification.methodSignature,
+    eventName: verification.expectedEvent,
+    inputValues: JSON.parse(contract.calls[0].inputParamListStr!),
+  };
+  for (
+    const finalizedAt of [
+      "0",
+      "",
+      "2025-02-30T00:00:00.000Z",
+      "not-a-time 2025",
+      new Date(Date.now() + 60_000).toISOString(),
+    ]
+  ) {
+    receipts.response = { success: true, data: { ...receipt, finalizedAt } };
+    assertEquals(
+      strictNormalizedReceiptMapper(receipts.response).state,
+      "PENDING",
+    );
+    assertEquals(await adapter.reconcile(anchor), anchor);
+  }
+  const finalizedAt = "2024-02-29T23:59:59+08:00";
+  receipts.response = { success: true, data: { ...receipt, finalizedAt } };
+  const valid = await adapter.reconcile(anchor);
+  assertEquals(valid.status, "CONFIRMED");
+  assertEquals(valid.finalizedAt, finalizedAt);
+});

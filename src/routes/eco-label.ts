@@ -143,12 +143,27 @@ export function createEcoLabelRouter(
   router.post("/evaluations/:taskId/issue", async (c) => {
     try {
       requireRole(await viewer(c.req.raw, true), ["evaluator", "admin"]);
-      const body = await c.req.json<{ expiresAt?: string }>().catch(() =>
-        ({}) as { expiresAt?: string }
-      );
+      const raw = await c.req.arrayBuffer();
+      let body: unknown;
+      try {
+        body = raw.byteLength === 0 ? {} : JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(raw),
+        );
+      } catch {
+        throw new Error("Invalid issuance request");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        throw new Error("Invalid issuance request");
+      }
+      const expiresAt = "expiresAt" in body ? body.expiresAt : undefined;
+      if (expiresAt !== undefined && typeof expiresAt !== "string") {
+        throw new Error(
+          "expiresAt must be a valid time later than the issuance time",
+        );
+      }
       return c.json({
         success: true,
-        data: await service.issueLabel(c.req.param("taskId"), body.expiresAt),
+        data: await service.issueLabel(c.req.param("taskId"), expiresAt),
       }, Status.Created);
     } catch (error) {
       return fail(c, error);
