@@ -151,7 +151,7 @@ Deno.test("strict final receipt becomes confirmed only after all bindings match"
       executionStatus: "SUCCESS",
       transactionHash: "d".repeat(64),
       blockHeight: 321,
-      finalizedAt: "2026-08-11T08:00:00.000Z",
+      finalizedAt: anchor.anchoredAt,
       contractName: verification.contractName,
       methodSignature: verification.methodSignature,
       eventName: verification.expectedEvent,
@@ -162,7 +162,7 @@ Deno.test("strict final receipt becomes confirmed only after all bindings match"
   assertEquals(reconciled.status, "CONFIRMED");
   assertEquals(reconciled.transactionId, "d".repeat(64));
   assertEquals(reconciled.blockHeight, 321);
-  assertEquals(reconciled.finalizedAt, "2026-08-11T08:00:00.000Z");
+  assertEquals(reconciled.finalizedAt, anchor.anchoredAt);
   assertEquals(receipts.requests, ["gateway-request-1"]);
 });
 
@@ -177,7 +177,7 @@ Deno.test("a final receipt with the wrong event or payload stays pending", async
       executionStatus: "SUCCESS",
       transactionHash: "e".repeat(64),
       blockHeight: 322,
-      finalizedAt: "2026-08-11T08:01:00.000Z",
+      finalizedAt: anchor.anchoredAt,
       contractName: verification.contractName,
       methodSignature: verification.methodSignature,
       eventName: "WrongEvent",
@@ -195,7 +195,7 @@ Deno.test("a final receipt with the wrong event or payload stays pending", async
       executionStatus: "SUCCESS",
       transactionHash: "f".repeat(64),
       blockHeight: 323,
-      finalizedAt: "2026-08-11T08:02:00.000Z",
+      finalizedAt: anchor.anchoredAt,
       contractName: verification.contractName,
       methodSignature: verification.methodSignature,
       eventName: verification.expectedEvent,
@@ -290,8 +290,49 @@ Deno.test("a matching strict receipt still needs a real non-future timestamp", a
     assertEquals(await adapter.reconcile(anchor), anchor);
   }
   const finalizedAt = "2024-02-29T23:59:59+08:00";
+  const original = { ...anchor, anchoredAt: "2024-02-29T15:59:59Z" };
   receipts.response = { success: true, data: { ...receipt, finalizedAt } };
-  const valid = await adapter.reconcile(anchor);
+  const valid = await adapter.reconcile(original);
   assertEquals(valid.status, "CONFIRMED");
   assertEquals(valid.finalizedAt, finalizedAt);
+});
+
+Deno.test("matched issuance receipts cannot predate the original submission", async () => {
+  const { adapter, contract, receipts } = adapterFixture();
+  const anchor = await adapter.issueLabel({
+    labelId: "EDDL-1",
+    taskId: "task-1",
+    algorithmId: "eddl-v1",
+    algorithmHash: H,
+    inputHash: H,
+    resultHash: H,
+    evidenceHash: H,
+    authorizationHash: H,
+    proofHash: H,
+    authorizationAssurance: "VERIFIED_DATA_USE_GRANT",
+    computeAssurance: "VERIFIED_TCS",
+    expiresAtEpochMs: 0,
+  });
+  const expected = anchor.receiptVerification!;
+  const success = {
+    finality: "FINAL",
+    executionStatus: "SUCCESS",
+    requestId: anchor.requestId,
+    transactionHash: H,
+    blockHeight: 42,
+    contractName: expected.contractName,
+    methodSignature: expected.methodSignature,
+    eventName: expected.expectedEvent,
+    inputValues: JSON.parse(contract.calls[0].inputParamListStr!),
+  };
+  receipts.response = {
+    success: true,
+    data: { ...success, finalizedAt: "2000-01-01T00:00:00Z" },
+  };
+  assertEquals(await adapter.reconcile(anchor), anchor);
+  receipts.response = {
+    success: true,
+    data: { ...success, finalizedAt: anchor.anchoredAt },
+  };
+  assertEquals((await adapter.reconcile(anchor)).status, "CONFIRMED");
 });

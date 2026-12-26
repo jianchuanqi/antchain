@@ -19,7 +19,7 @@ class ConfirmingLedger extends MemoryLedgerAdapter {
       network: "AntChain-test",
       status: "CONFIRMED",
       blockHeight: 99,
-      finalizedAt: "2026-08-11T08:00:00.000Z",
+      finalizedAt: anchor.anchoredAt,
     });
   }
 }
@@ -153,7 +153,7 @@ Deno.test("a label is not active until the ledger receipt is final", async () =>
   assertEquals(submitted.issuedAt, undefined);
   const reconciled = await service.reconcileLabelLedger(submitted.id);
   assertEquals(reconciled.status, "ACTIVE");
-  assertEquals(reconciled.issuedAt, "2026-08-11T08:00:00.000Z");
+  assertEquals(reconciled.issuedAt, submitted.ledgerAnchor.anchoredAt);
   assertEquals(reconciled.ledgerAnchor.status, "CONFIRMED");
 });
 
@@ -392,7 +392,7 @@ Deno.test("revocation stays pending on mismatch and reconciles the same request"
             requestId,
             transactionHash: "b".repeat(64),
             blockHeight: 42,
-            finalizedAt: "2026-08-11T08:02:00.000Z",
+            finalizedAt: new Date().toISOString(),
             contractName: "label-test",
             methodSignature: "revokeLabel(string,string)",
             eventName,
@@ -844,6 +844,7 @@ Deno.test("old invalid dates cannot certify an active label or mutate historical
   const stored = await service.reconcileLabelLedger(label.id);
   const app = createApp(service);
   const before = ledger.anchors.length;
+  const saved = structuredClone(stored);
   for (
     const fields of [
       { issuedAt: "0" },
@@ -854,13 +855,22 @@ Deno.test("old invalid dates cannot certify an active label or mutate historical
       { expiresAt: stored.issuedAt },
       { expiresAt: "2026-08-11T07:59:59Z" },
       { ledgerAnchor: { ...stored.ledgerAnchor, finalizedAt: "0" } },
+      { ledgerAnchor: { ...stored.ledgerAnchor, finalizedAt: undefined } },
+      {
+        issuedAt: stored.requestedAt,
+        ledgerAnchor: { ...stored.ledgerAnchor, finalizedAt: undefined },
+      },
+      { issuedAt: "2000-01-01T00:00:00Z" },
+      {
+        ledgerAnchor: {
+          ...stored.ledgerAnchor,
+          finalizedAt: "2000-01-01T00:00:00Z",
+        },
+      },
     ]
   ) {
     // Simulate a previously persisted record in this isolated fixture only.
-    Object.assign(stored, {
-      issuedAt: "2026-08-11T08:00:00.000Z",
-      expiresAt: undefined,
-    }, fields);
+    Object.assign(stored, saved, fields);
     const snapshot = structuredClone(stored);
     for (const path of ["verify", "labels"]) {
       const response = await app.request(`/api/eco/${path}/${label.id}`);
@@ -882,11 +892,14 @@ Deno.test("the expiry instant is excluded, including when the offset crosses a d
   const start = "2024-02-29T11:00:00Z";
   const expiry = "2024-03-01T00:00:00+08:00";
   const due = Date.parse("2024-02-29T16:00:00Z");
-  assertEquals(issuanceStatus(start, expiry, due - 1), "ACTIVE");
-  assertEquals(issuanceStatus(start, expiry, due), "EXPIRED");
-  assertEquals(issuanceStatus(start, expiry, due + 1), "EXPIRED");
-  assertEquals(issuanceStatus(expiry, expiry, due + 1), "PENDING_CHAIN");
-  assertEquals(issuanceStatus(expiry, undefined, due - 1), "PENDING_CHAIN");
+  assertEquals(issuanceStatus(start, start, expiry, due - 1), "ACTIVE");
+  assertEquals(issuanceStatus(start, start, expiry, due), "EXPIRED");
+  assertEquals(issuanceStatus(start, start, expiry, due + 1), "EXPIRED");
+  assertEquals(issuanceStatus(start, expiry, expiry, due + 1), "PENDING_CHAIN");
+  assertEquals(
+    issuanceStatus(start, expiry, undefined, due - 1),
+    "PENDING_CHAIN",
+  );
 });
 
 Deno.test("an immediate confirmation cannot bypass time checks", async () => {
@@ -894,18 +907,55 @@ Deno.test("an immediate confirmation cannot bypass time checks", async () => {
     new ConfirmingLedger(),
   );
   const submit = ledger.issueLabel.bind(ledger);
-  let finalizedAt = "2025-02-30T00:00:00Z";
-  ledger.issueLabel = async (command) => ({
-    ...await submit(command),
-    status: "CONFIRMED",
-    finalizedAt,
-  });
+  let finalizedAt: string | undefined = "2025-02-30T00:00:00Z";
+  ledger.issueLabel = async (command) => {
+    const anchor = await submit(command);
+    return {
+      ...anchor,
+      status: "CONFIRMED",
+      finalizedAt: finalizedAt ?? anchor.anchoredAt,
+    };
+  };
   const label = await service.issueLabel(await complete());
   assertEquals(label.status, "PENDING_CHAIN");
   assertEquals(label.issuedAt, undefined);
   assertEquals((await service.reconcileLabelLedger(label.id)).status, "ACTIVE");
-  finalizedAt = "2024-02-29T23:59:59+08:00";
+  finalizedAt = undefined;
   const second = await service.issueLabel(await complete());
-  assertEquals(second.issuedAt, finalizedAt);
+  assertEquals(second.issuedAt, second.ledgerAnchor.anchoredAt);
   assertEquals((await service.verify(second.id)).status, "ACTIVE");
 });
+
+for (const immediate of [true, false]) {
+  Deno.test(`confirmation cannot predate the first issuance request (immediate=${immediate})`, async () => {
+    const { service, ledger, complete } = await issuanceFixture();
+    const task = await complete();
+    const submit = ledger.issueLabel.bind(ledger);
+    let finalizedAt = "2000-01-01T00:00:00Z";
+    const confirm = (anchor: LedgerAnchor): LedgerAnchor => ({
+      ...anchor,
+      network: "test",
+      status: "CONFIRMED",
+      finalizedAt,
+    });
+    if (immediate) {
+      ledger.issueLabel = async (command) => confirm(await submit(command));
+    }
+    ledger.reconcile = (anchor) => Promise.resolve(confirm(anchor));
+    const label = await service.issueLabel(task, "2099-01-01T00:00:00Z");
+    assertEquals(label.status, "PENDING_CHAIN");
+    finalizedAt = new Date(Date.parse(label.requestedAt) - 1).toISOString();
+    assertEquals(await service.reconcileLabelLedger(label.id), label);
+    const view = await service.verify(label.id);
+    assertEquals(view.status, "PENDING_CHAIN");
+    assertEquals(view.verification.ledgerConfirmed, false);
+    const retry = await service.issueLabel(task, "2099-01-01T08:00:00+08:00");
+    assertEquals(retry, label);
+    finalizedAt = label.requestedAt;
+    assertEquals(
+      (await service.reconcileLabelLedger(label.id)).status,
+      "ACTIVE",
+    );
+    assertEquals((await service.verify(label.id)).issuedAt, label.requestedAt);
+  });
+}

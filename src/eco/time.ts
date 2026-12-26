@@ -22,18 +22,24 @@ export function labelTime(value: unknown): number {
   return Date.parse(text.replace(" ", "T"));
 }
 
-export function validReceiptTime(value: unknown): boolean {
-  return labelTime(value) <= Date.now();
+export function validReceiptTime(
+  value: unknown,
+  notBeforeMs = -Infinity,
+): boolean {
+  const instant = labelTime(value);
+  return instant >= notBeforeMs && instant <= Date.now();
 }
 
 /** Only a confirmed issuance can be assessed for expiry. */
 export function issuanceStatus(
+  requestedAt: unknown,
   issuedAt: unknown,
   expiresAt: unknown,
   nowMs: number,
 ): "ACTIVE" | "EXPIRED" | "PENDING_CHAIN" {
   const issued = labelTime(issuedAt);
-  if (!Number.isFinite(issued) || issued > nowMs) return "PENDING_CHAIN";
+  const requested = labelTime(requestedAt);
+  if (!(requested <= issued && issued <= nowMs)) return "PENDING_CHAIN";
   if (expiresAt === undefined) return "ACTIVE";
   const expiry = labelTime(expiresAt);
   if (!Number.isFinite(expiry) || expiry <= issued) return "PENDING_CHAIN";

@@ -2,7 +2,7 @@ import { ApiResponse } from "../../deps.ts";
 import { BlockchainContract } from "../../core/blockchain/contract/index.ts";
 import { ContractMethodParams } from "../../core/blockchain/contract/types.ts";
 import { BlockchainData } from "../../core/blockchain/data/index.ts";
-import { validReceiptTime } from "../time.ts";
+import { labelTime, validReceiptTime } from "../time.ts";
 import { sha256 } from "../hash.ts";
 import { LedgerPort } from "../ports.ts";
 import { AlgorithmVersion, LedgerAnchor } from "../types.ts";
@@ -232,6 +232,9 @@ export class AntChainLedgerAdapter implements LedgerPort {
       await sha256({ contractName, methodSignature, values }),
     );
     const orderId = `eddl-${payloadHash.slice(7, 39)}`;
+    // A receipt can precede the gateway response. Capture the start once,
+    // before submission, and keep it across subsequent receipt queries.
+    const anchoredAt = new Date().toISOString();
     const response = await this.contract.callMethod({
       contractName,
       methodSignature,
@@ -252,7 +255,7 @@ export class AntChainLedgerAdapter implements LedgerPort {
       requestId,
       network: "AntChain",
       contract,
-      anchoredAt: new Date().toISOString(),
+      anchoredAt,
       status: "PENDING",
       receiptVerification: {
         contractName,
@@ -312,7 +315,8 @@ export class AntChainLedgerAdapter implements LedgerPort {
         finalizedAt: new Date().toISOString(),
       };
     }
-    const matches = validReceiptTime(receipt.finalizedAt) &&
+    const matches =
+      validReceiptTime(receipt.finalizedAt, labelTime(anchor.anchoredAt)) &&
       receipt.contractName === expected.contractName &&
       receipt.methodSignature === expected.methodSignature &&
       receipt.eventName === expected.expectedEvent && values !== undefined;

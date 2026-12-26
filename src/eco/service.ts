@@ -281,7 +281,12 @@ export class EcoLabelService {
       expiresAtEpochMs: expiry ?? 0,
     });
     const ledgerAnchor: LedgerAnchor = submitted.status === "CONFIRMED" &&
-        issuanceStatus(submitted.finalizedAt, expiresAt, Date.now()) ===
+        issuanceStatus(
+            requestedAt,
+            submitted.finalizedAt,
+            expiresAt,
+            Date.now(),
+          ) ===
           "PENDING_CHAIN"
       ? { ...submitted, status: "PENDING", finalizedAt: undefined }
       : submitted;
@@ -370,7 +375,12 @@ export class EcoLabelService {
     if (
       ledgerAnchor.status === "CONFIRMED" &&
       label.pendingLedgerAction === "ISSUE" &&
-      issuanceStatus(ledgerAnchor.finalizedAt, label.expiresAt, Date.now()) ===
+      issuanceStatus(
+          label.requestedAt,
+          ledgerAnchor.finalizedAt,
+          label.expiresAt,
+          Date.now(),
+        ) ===
         "PENDING_CHAIN"
     ) return label;
     let status: LabelStatus;
@@ -532,16 +542,24 @@ export class EcoLabelService {
     let status = label.status;
     if (status === "ACTIVE") {
       const at = Date.now();
-      status = issuanceStatus(label.issuedAt, label.expiresAt, at);
-      // Older synchronous issuers used the request time as issuedAt.
-      // An invalid confirmation must not be masked by that fallback.
+      status = issuanceStatus(
+        label.requestedAt,
+        label.issuedAt,
+        label.expiresAt,
+        at,
+      );
+      // Legacy issuance could fill issuedAt from the request or the clock.
+      // Check the confirmation itself too. A later FAILED anchor belongs to
+      // revocation and cannot supply the original issuance timestamp.
       if (
-        label.ledgerAnchor.status === "CONFIRMED" &&
-        label.ledgerAnchor.finalizedAt !== undefined &&
-        issuanceStatus(label.ledgerAnchor.finalizedAt, label.expiresAt, at) ===
-          "PENDING_CHAIN"
+        label.ledgerAnchor.status === "CONFIRMED" && status !== "PENDING_CHAIN"
       ) {
-        status = "PENDING_CHAIN";
+        status = issuanceStatus(
+          label.issuedAt,
+          label.ledgerAnchor.finalizedAt,
+          label.expiresAt,
+          at,
+        );
       }
     }
     const unverified = label.status === "ACTIVE" && status === "PENDING_CHAIN";
