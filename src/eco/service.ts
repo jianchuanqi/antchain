@@ -1,4 +1,5 @@
 import { RecordedIssuanceConflict } from "./issuance-conflict.ts";
+import { issuanceStatus, labelTime } from "./time.ts";
 import { sha256 } from "./hash.ts";
 import { LedgerPort, SandboxPort } from "./ports.ts";
 import {
@@ -7,6 +8,7 @@ import {
   EcoLabel,
   EvaluationTask,
   LabelStatus,
+  LedgerAnchor,
   MetricDefinition,
   ProductData,
   PublicLabelView,
@@ -17,7 +19,16 @@ import {
 const privilegedRoles: ViewerRole[] = ["evaluator", "regulator", "admin"];
 const now = () => new Date().toISOString();
 
-const expiryInstant = (value?: string) => value ? Date.parse(value) : undefined;
+function expiryInstant(value?: string): number | undefined {
+  if (value === undefined) return undefined;
+  const instant = labelTime(value);
+  if (!Number.isFinite(instant)) {
+    throw new Error(
+      "expiresAt must be a valid time later than the issuance time",
+    );
+  }
+  return instant;
+}
 
 export interface RegisterAlgorithmInput {
   id: string;
@@ -167,11 +178,12 @@ export class EcoLabelService {
   }
 
   async issueLabel(taskId: string, expiresAt?: string): Promise<EcoLabel> {
+    const expiry = expiryInstant(expiresAt);
     const pending = this.pendingIssues.get(taskId);
     const existing = pending ??
       [...this.labels.values()].find((label) => label.taskId === taskId);
     if (existing) {
-      if (expiryInstant(existing.expiresAt) !== expiryInstant(expiresAt)) {
+      if (expiryInstant(existing.expiresAt) !== expiry) {
         // During recovery the first retry may itself conflict with a prior
         // write. Only the recorded expiry can justify retrying the full command.
         if (pending && this.issueAttempts.has(taskId)) {
@@ -180,7 +192,7 @@ export class EcoLabelService {
           } catch (error) {
             if (
               error instanceof RecordedIssuanceConflict &&
-              error.recordedExpiryMs === (expiryInstant(expiresAt) ?? 0)
+              error.recordedExpiryMs === (expiry ?? 0)
             ) {
               return this.issueLabel(taskId, expiresAt);
             }
@@ -200,13 +212,10 @@ export class EcoLabelService {
       throw new Error(`Algorithm ${algorithm.id} is not active`);
     }
     const currentTime = now();
-    const expiry = expiryInstant(expiresAt);
-    if (expiry !== undefined) {
-      if (!Number.isFinite(expiry) || expiry <= Date.parse(currentTime)) {
-        throw new Error(
-          "expiresAt must be a valid time later than the issuance time",
-        );
-      }
+    if (expiry !== undefined && expiry <= Date.parse(currentTime)) {
+      throw new Error(
+        "expiresAt must be a valid time later than the issuance time",
+      );
     }
     const attempt = this.issueAttempts.get(taskId) ?? {
       id: `ECO-${
@@ -244,7 +253,7 @@ export class EcoLabelService {
     expiry?: number,
   ): Promise<EcoLabel> {
     const taskId = task.id;
-    const ledgerAnchor = await this.ledger.issueLabel({
+    const submitted = await this.ledger.issueLabel({
       labelId: id,
       taskId,
       algorithmId: algorithm.id,
@@ -271,6 +280,16 @@ export class EcoLabelService {
         : "LOCAL_DETERMINISTIC",
       expiresAtEpochMs: expiry ?? 0,
     });
+    const ledgerAnchor: LedgerAnchor = submitted.status === "CONFIRMED" &&
+        issuanceStatus(
+            requestedAt,
+            submitted.finalizedAt,
+            expiresAt,
+            Date.now(),
+          ) ===
+          "PENDING_CHAIN"
+      ? { ...submitted, status: "PENDING", finalizedAt: undefined }
+      : submitted;
     const label: EcoLabel = {
       id,
       taskId,
@@ -286,7 +305,9 @@ export class EcoLabelService {
         ? "CHAIN_FAILED"
         : "PENDING_CHAIN",
       requestedAt,
-      issuedAt: ledgerAnchor.status === "CONFIRMED" ? requestedAt : undefined,
+      issuedAt: ledgerAnchor.status === "CONFIRMED"
+        ? ledgerAnchor.finalizedAt
+        : undefined,
       expiresAt,
       evidence: task.evidence,
       ledgerAnchor,
@@ -306,12 +327,22 @@ export class EcoLabelService {
       if (label.revocationReason === reason) return label;
       throw new Error("A different revocation is already pending");
     }
+    // A legacy issuance awaiting time verification may already have had
+    // a failed revocation. Permit its existing retry, never a pending issue.
+    const retryRevocation = label.ledgerAnchor.status === "FAILED" &&
+      label.pendingLedgerAction === undefined && !!label.revocationReason;
     if (
-      label.status === "PENDING_CHAIN" || label.status === "CHAIN_FAILED"
+      (label.status === "PENDING_CHAIN" && !retryRevocation) ||
+      label.status === "CHAIN_FAILED"
     ) {
       throw new Error("Only an issued label can be revoked");
     }
-    const previousStatus = label.status;
+    // The revocation anchor will replace the issuance anchor. Carry forward
+    // a missing proof through either failure path, without freezing expiry.
+    const previousStatus = label.status === "ACTIVE" &&
+        this.verificationStatus(label) === "PENDING_CHAIN"
+      ? "PENDING_CHAIN"
+      : label.status;
     const ledgerAnchor = await this.ledger.revokeLabel(
       label.id,
       await sha256({ reason }),
@@ -350,13 +381,25 @@ export class EcoLabelService {
     ) return label;
     const ledgerAnchor = await this.ledger.reconcile(label.ledgerAnchor);
     if (ledgerAnchor.status === "PENDING") return label;
+    // Preserve the original pending anchor for a subsequent valid receipt.
+    if (
+      ledgerAnchor.status === "CONFIRMED" &&
+      label.pendingLedgerAction === "ISSUE" &&
+      issuanceStatus(
+          label.requestedAt,
+          ledgerAnchor.finalizedAt,
+          label.expiresAt,
+          Date.now(),
+        ) ===
+        "PENDING_CHAIN"
+    ) return label;
     let status: LabelStatus;
     if (ledgerAnchor.status === "CONFIRMED") {
       status = label.pendingLedgerAction === "ISSUE" ? "ACTIVE" : "REVOKED";
     } else if (label.pendingLedgerAction === "ISSUE") {
       status = "CHAIN_FAILED";
     } else {
-      status = label.statusBeforePendingLedgerAction || "ACTIVE";
+      status = label.statusBeforePendingLedgerAction ?? "PENDING_CHAIN";
     }
     const updated: EcoLabel = {
       ...label,
@@ -364,7 +407,7 @@ export class EcoLabelService {
       ledgerAnchor,
       issuedAt: ledgerAnchor.status === "CONFIRMED" &&
           label.pendingLedgerAction === "ISSUE"
-        ? ledgerAnchor.finalizedAt || now()
+        ? ledgerAnchor.finalizedAt
         : label.issuedAt,
       revokedAt: ledgerAnchor.status === "CONFIRMED" &&
           label.pendingLedgerAction === "REVOKE"
@@ -479,6 +522,35 @@ export class EcoLabelService {
     return await this.publicView(label, this.requireTask(label.taskId));
   }
 
+  private verificationStatus(label: EcoLabel): LabelStatus {
+    // Old records may predate the validation above. Do not rewrite the
+    // stored label or infer revocation/expiry from an invalid time.
+    let status = label.status;
+    if (status === "ACTIVE") {
+      const at = Date.now();
+      status = issuanceStatus(
+        label.requestedAt,
+        label.issuedAt,
+        label.expiresAt,
+        at,
+      );
+      // Legacy issuance could fill issuedAt from the request or the clock.
+      // Check the confirmation itself too. A later FAILED anchor belongs to
+      // revocation and cannot supply the original issuance timestamp.
+      if (
+        label.ledgerAnchor.status === "CONFIRMED" && status !== "PENDING_CHAIN"
+      ) {
+        status = issuanceStatus(
+          label.issuedAt,
+          label.ledgerAnchor.finalizedAt,
+          label.expiresAt,
+          at,
+        );
+      }
+    }
+    return status;
+  }
+
   private async publicView(
     label: EcoLabel,
     task: EvaluationTask,
@@ -504,11 +576,18 @@ export class EcoLabelService {
       startedAt: label.evidence.startedAt,
       completedAt: label.evidence.completedAt,
     });
+    const status = this.verificationStatus(label);
+    const unverified = status === "PENDING_CHAIN" ||
+      (status === "PENDING_REVOCATION" &&
+        label.statusBeforePendingLedgerAction === "PENDING_CHAIN");
+    const ledgerStatus = unverified && label.ledgerAnchor.status === "CONFIRMED"
+      ? "PENDING"
+      : label.ledgerAnchor.status;
     return {
       labelId: label.id,
       productName: task.product.productName,
-      status: this.currentLabelStatus(label),
-      issuedAt: label.issuedAt,
+      status,
+      issuedAt: unverified ? undefined : label.issuedAt,
       expiresAt: label.expiresAt,
       algorithm: {
         id: algorithm.id,
@@ -526,9 +605,11 @@ export class EcoLabelService {
         network: label.ledgerAnchor.network,
         contract: label.ledgerAnchor.contract,
         anchoredAt: label.ledgerAnchor.anchoredAt,
-        status: label.ledgerAnchor.status,
+        status: ledgerStatus,
         blockHeight: label.ledgerAnchor.blockHeight,
-        finalizedAt: label.ledgerAnchor.finalizedAt,
+        finalizedAt: ledgerStatus === "PENDING"
+          ? undefined
+          : label.ledgerAnchor.finalizedAt,
         failureCode: label.ledgerAnchor.failureCode,
       },
       verification: {
@@ -542,7 +623,7 @@ export class EcoLabelService {
         evidenceHashConsistent:
           expectedEvidenceHash === label.evidence.evidenceHash &&
           Boolean(label.evidence.sandboxSignature),
-        ledgerConfirmed: label.ledgerAnchor.status === "CONFIRMED" &&
+        ledgerConfirmed: ledgerStatus === "CONFIRMED" &&
           label.ledgerAnchor.network !== "local-memory-ledger",
       },
       verifyUrl,
@@ -556,13 +637,6 @@ export class EcoLabelService {
     };
   }
 
-  private currentLabelStatus(label: EcoLabel): LabelStatus {
-    if (
-      label.status === "ACTIVE" && label.expiresAt &&
-      Date.parse(label.expiresAt) < Date.now()
-    ) return "EXPIRED";
-    return label.status;
-  }
   private publicTask(task: EvaluationTask): unknown {
     return {
       id: task.id,
