@@ -80,7 +80,8 @@ export class LocalDeterministicSandbox implements SandboxPort {
     > = {
       taskId: request.taskId,
       sandboxType: "LOCAL_DETERMINISTIC",
-      sandboxInstanceId: `local-${request.taskId}`,
+      // This ID is public. Keep the task reference in the internal evidence.
+      sandboxInstanceId: `local-${crypto.randomUUID()}`,
       inputHash,
       algorithmHash: request.algorithm.algorithmHash,
       resultHash,

@@ -87,6 +87,57 @@ Deno.test("weighted calculation creates reproducible commitments and no raw data
   assert(publicView.qrPayload.includes(publicView.verifyUrl));
 });
 
+Deno.test("each local execution has its own instance ID, independent of the task", async () => {
+  const sandbox = new LocalDeterministicSandbox();
+  const service = new EcoLabelService(sandbox, new MemoryLedgerAdapter());
+  await service.registerAlgorithm(algorithm);
+  const active = await service.setAlgorithmStatus(algorithm.id, "ACTIVE");
+  const task = await service.submitEvaluation(product, algorithm.id);
+  const request = { taskId: task.id, product: task.product, algorithm: active };
+  const first = await sandbox.execute(request);
+  const second = await sandbox.execute(request);
+  assertEquals(first.result, second.result);
+  for (const { evidence } of [first, second]) {
+    assertEquals(evidence.taskId, task.id);
+    assert(
+      /^local-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        .test(evidence.sandboxInstanceId),
+    );
+    assert(!evidence.sandboxInstanceId.includes(task.id));
+  }
+  assert(
+    first.evidence.sandboxInstanceId !== second.evidence.sandboxInstanceId,
+  );
+});
+
+Deno.test("public checks and retries reuse evidence without exposing the local task ID", async () => {
+  const { service, complete } = await issuanceFixture(
+    new ConfirmingLedger(),
+  );
+  const id = await complete();
+  const task = await service.executeTask(id);
+  assert(task.evidence);
+  const saved = structuredClone(task.evidence);
+  const label = await service.issueLabel(id);
+  assertEquals((await service.issueLabel(id)).id, label.id);
+  const app = createApp(service);
+  for (const state of ["PENDING_CHAIN", "ACTIVE"]) {
+    if (state === "ACTIVE") await service.reconcileLabelLedger(label.id);
+    for (const route of ["verify", "labels"]) {
+      const response = await app.request(`/api/eco/${route}/${label.id}`);
+      assertEquals(response.status, 200);
+      const { data } = await response.json();
+      assertEquals(data.status, state);
+      assertEquals(data.sandbox.sandboxInstanceId, saved.sandboxInstanceId);
+      assertEquals(data.sandbox.evidenceHash, saved.evidenceHash);
+      assert(data.verification.evidenceHashConsistent);
+      assert(!JSON.stringify(data).includes(id));
+    }
+  }
+  assertEquals((await service.executeTask(id)).evidence, saved);
+  assertEquals((await app.request(`/api/eco/evaluations/${id}`)).status, 403);
+});
+
 Deno.test("a label is not active until the ledger receipt is final", async () => {
   const service = new EcoLabelService(
     new LocalDeterministicSandbox(),
