@@ -1,0 +1,128 @@
+name: Antchain PR verification
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Capture read-only evidence before running any submission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=jianchuanqi/antchain
+          test "$GITHUB_REPOSITORY" = "$repo"
+          cd "$RUNNER_TEMP"
+          gh api "repos/$repo/commits/main" --jq '{sha}' > main.json
+          gh api "repos/$repo/pulls/$PR" > pr.json
+          gh api --paginate --slurp "repos/$repo/pulls?state=all&per_page=100" |
+            jq -e 'add | map({number, merged_at, head:{sha:.head.sha}})' > prs.json
+          gh api graphql -F number="$PR" -f query='query($number:Int!){
+            repository(owner:"jianchuanqi",name:"antchain"){
+              pullRequest(number:$number){
+                closingIssuesReferences(first:2){totalCount nodes{number state url}}
+              }
+            }
+          }' | jq -e '.data.repository.pullRequest.closingIssuesReferences |
+            select(.totalCount == 1) | .nodes[0]' > issue.json
+          cd "$GITHUB_WORKSPACE"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin 'refs/pull/*/head:refs/guard/*'
+      - name: Verify complete history with main policy
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          policy=.github/scripts/sscm_pr_guard.py
+          if git cat-file -e "$BASE:$policy"; then
+            git show "$BASE:$policy" > "$RUNNER_TEMP/policy.py"
+          else
+            test "$BRANCH" = codex/issue-42-pr-guard
+            test "$(jq .number "$RUNNER_TEMP/issue.json")" = 42
+            git diff --name-only -z "$BASE" HEAD | python3 -I -c '
+          import sys
+          paths = set(sys.stdin.buffer.read().decode().strip("\0").split("\0"))
+          if paths != {".github/workflows/sscm-pr-guard.yml", ".github/sscm-pr-guard.md",
+                       ".github/scripts/sscm_pr_guard.py", ".github/scripts/test_sscm_pr_guard.py"}:
+              sys.exit("initial scope mismatch")'
+            git show "HEAD:$policy" > "$RUNNER_TEMP/policy.py"
+          fi
+          python3 -IB "$RUNNER_TEMP/policy.py" history
+
+  regression:
+    needs: history
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned tooling outside checkout
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" deno@2.9.6 pnpm@10.28.2
+      - name: Compare baseline and candidate test identities
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          policy=.github/scripts/sscm_pr_guard.py
+          source="$BASE"
+          if ! git cat-file -e "$BASE:$policy"; then source="$HEAD_SHA"; fi
+          git show "$source:$policy" > "$RUNNER_TEMP/trusted.py"
+          PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH" python3 -IB "$RUNNER_TEMP/trusted.py" core "$BASE" "$HEAD_SHA"
+      - name: Exercise proposed policy on synthetic repositories
+        run: python3 -IB .github/scripts/test_sscm_pr_guard.py
+
+  required:
+    name: sscm-pr-guard
+    if: always()
+    needs: [history, regression]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require both jobs and unchanged revisions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HISTORY: ${{ needs.history.result }}
+          TESTS: ${{ needs.regression.result }}
+        run: |
+          set -euo pipefail
+          test "$HISTORY" = success
+          test "$TESTS" = success
+          test "$(gh api repos/jianchuanqi/antchain/commits/main --jq .sha)" = "$BASE"
+          gh api "repos/jianchuanqi/antchain/pulls/$PR" | jq -e --arg sha "$HEAD_SHA" '.state == "open" and .base.ref == "main" and .head.sha == $sha'
