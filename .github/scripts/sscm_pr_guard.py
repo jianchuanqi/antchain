@@ -110,7 +110,10 @@ def path_policy(name):
             and not re.search(r"(?:^|/)(?:eval(?:uation)?s?|benchmarks?|assessments?)/(?:.*/)?"
                               r"(?:outputs?|reports?|results?|runs?|artifacts?)(?:[./_-]|$)", str(p)),
             "generated or private path")
-    if re.search(r"(?:lock(?:file)?|\.lock)(?:[._-]|$)", p.name):
+    if re.search(r"(?:^|[.\s_-])lock(?:file)?(?=[^a-z0-9]|$)", p.name):
+        require(not re.search(r"[(（]\s*(?:\d+|copy|副本)\s*[)）]|(?:^|[.\s_-])"
+                              r"(?:copy|duplicate|副本|拷贝)(?:[.\s_-]|$)", p.name),
+                "duplicate lock")
         require(not re.search(r"(?:^|[./_-])(?:histor(?:y|ical)|old|backup|bak|archives?|previous|"
                               r"snapshot|copy|legacy|v?\d+(?:\.\d+)*)(?:[./_-]|$)", str(p))
                 and not re.search(r"\.lock\.|lock\.(?:json|ya?ml)\.", p.name), "historical lock")
@@ -244,10 +247,20 @@ def run(directory, command, env, *, output=False):
 
 def deno_results(xml, files, live=False):
     root = ET.fromstring(xml)
+    require(root.tag == "testsuites", "invalid Deno report")
+    for group in [root, *root.iter("testsuite")]:
+        cases = list(group.iter("testcase"))
+        omitted = sum(case.find("skipped") is not None for case in cases)
+        require(group.get("tests") == str(len(cases)), "test summary mismatch")
+        for key, count in (("errors", 0), ("failures", 0), ("disabled", omitted),
+                           ("skipped", omitted)):
+            if key in group.attrib:
+                require(group.attrib[key] == str(count), "inconsistent test counter")
     passed, skipped = collections.Counter(), []
     for case in root.iter("testcase"):
         key = (case.attrib["classname"], case.attrib["name"])
-        require(not case.findall("error") and not case.findall("failure"), "test failed")
+        require(not case.findall("error") and not case.findall("failure")
+                and len(case.findall("skipped")) <= 1, "test failed")
         if case.findall("skipped"):
             skipped.append(key)
         else:
@@ -255,7 +268,7 @@ def deno_results(xml, files, live=False):
     require(skipped == ([LIVE] if live else []), "unexpected ignored test")
     require(set(files) == {name.removeprefix("./") for name, _ in passed},
             "empty or missing test file")
-    require(int(root.attrib["tests"]) == sum(passed.values()) + len(skipped), "wrong test total")
+    require(sum(passed.values()) + len(skipped) == int(root.attrib["tests"]), "wrong test total")
     return passed
 
 

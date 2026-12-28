@@ -53,6 +53,30 @@ class Policy(unittest.TestCase):
             xml = '<testsuites tests="1">' + item + '</testsuites>'
             self.assertRaises(guard.Rejected, guard.deno_results, xml, ["a"])
 
+    def test_root_counters(self):
+        case = '<testcase classname="./a" name="x"/>'
+        for key in ("skipped", "errors", "failures", "disabled"):
+            xml = f'<testsuites tests="1" {key}="1">{case}</testsuites>'
+            self.assertRaises(guard.Rejected, guard.deno_results, xml, ["a"])
+
+    def test_suite_counters(self):
+        for key in ("skipped", "errors", "failures", "disabled", "tests"):
+            group = 'tests="2"' if key == "tests" else f'tests="1" {key}="1"'
+            xml = (f'<testsuites tests="1"><testsuite {group}>'
+                   '<testcase classname="./a" name="ok"/></testsuite></testsuites>')
+            self.assertRaises(guard.Rejected, guard.deno_results, xml, ["a"])
+
+    def test_controlled_live_exception(self):
+        file, name = guard.LIVE
+        xml = ('<testsuites tests="2" failures="0" errors="0"><testsuite tests="2" disabled="1">'
+               f'<testcase classname="{file}" name="offline"/>'
+               f'<testcase classname="{file}" name="{name}"><skipped/></testcase>'
+               '</testsuite></testsuites>')
+        self.assertEqual(guard.deno_results(xml, [file[2:]], True), {(file, "offline"): 1})
+        for bad in [xml.replace(name, "other"), xml.replace('disabled="1"', 'disabled="0"'),
+                    xml.replace('failures="0"', 'skipped="0"')]:
+            self.assertRaises(guard.Rejected, guard.deno_results, bad, [file[2:]], True)
+
     def test_identity(self):
         for got in [Counter(), Counter(a=1, b=1), Counter(b=2)]:
             self.assertRaises(guard.Rejected, guard.compare, Counter(a=2), got)
@@ -109,6 +133,20 @@ class History(unittest.TestCase):
     def test_message(self):
         bad = self.add("file", "ok", fake())
         self.assertRaises(guard.Rejected, guard.audit, self.base, bad, [])
+
+    def test_lock_copies_deleted_later(self):
+        for name in ("deno (1).lock", "web/pnpm-lock (1).yaml", "package-lock (2).json",
+                     "deno（1）.lock", "web/pnpm-lock copy.yaml", "inputs/historical/2/package-lock.json"):
+            with self.subTest(path=name):
+                git("checkout", "-q", "--detach", self.base)
+                self.add(name, "temporary")
+                head = self.add(name, None)
+                self.assertRaisesRegex(guard.Rejected, "lock", guard.audit, self.base, head, [])
+
+    def test_current_locks(self):
+        for name in ("deno.lock", "web/pnpm-lock.yaml", "web/package-lock.json"):
+            head = self.add(name, "current")
+        guard.audit(self.base, head, [])
 
     def test_large_intermediate(self):
         self.add("data", "a"*guard.LIMIT)
