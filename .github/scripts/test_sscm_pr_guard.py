@@ -1,0 +1,151 @@
+"""Run with python3 -IB .github/scripts/test_sscm_pr_guard.py."""
+from collections import Counter
+import importlib.util
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("guard", Path(__file__).with_name("sscm_pr_guard.py"))
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+git = guard.git
+
+
+def fake():
+    return "pass" + "word" + "=" + "1234567890"
+
+
+class Policy(unittest.TestCase):
+    def test_assignment(self):
+        for line in [fake(), "x(); " + fake(), "auth_" + "token" + ": " + "'example123'",
+                     "secret" + " = " + '"example123"', "apiKey" + " = 987654",
+                     "const token = current; " + fake(), "Bearer " + "a"*30]:
+            self.assertTrue(guard.sensitive(line, True), line)
+
+    def test_identifiers(self):
+        for line in ["const token = readToken();", "token" + ": SessionToken",
+                     "async function token(value: string)", "token" + " = current",
+                     "let token = context.read(); token" + " = nextValue", "self.token" + " = other.value",
+                     "https://example.org/docs/token", "getToken(): Token"]:
+            self.assertFalse(guard.sensitive(line, True), line)
+        self.assertTrue(guard.sensitive("token" + "=configValue"))
+
+    def test_generated(self):
+        for name in ["a/dist/out.js", "eval/fold/outputs/table.csv",
+                     "nested/assessments/set/results.json", "a/.env.dev", "run/log.pyc"]:
+            self.assertRaises(guard.Rejected, guard.path_policy, name)
+
+    def test_locks(self):
+        for name in ["inputs/historical/2/package-lock.json", "old/deno.lock",
+                     "nested/pnpm-lock.yaml.bak", "archive/v2/a.lock", "deno.lock.1"]:
+            self.assertRaises(guard.Rejected, guard.path_policy, name)
+        for name in ["web/package-lock.json", "deno.lock", "versions/current/pnpm-lock.yaml"]:
+            guard.path_policy(name)
+
+    def test_web(self):
+        ok = b"ok 1 - case\n# pass 1\n# skipped 0\n# todo 0"
+        self.assertEqual(guard.web_results(ok, "web"), {("web", "case"): 1})
+        self.assertRaises(guard.Rejected, guard.web_results, ok.replace(b"case", b"case # SKIP"), "web")
+
+    def test_ignored_and_empty(self):
+        for item in ['<testcase classname="./a" name="x"><skipped/></testcase>', '']:
+            xml = '<testsuites tests="1">' + item + '</testsuites>'
+            self.assertRaises(guard.Rejected, guard.deno_results, xml, ["a"])
+
+    def test_identity(self):
+        for got in [Counter(), Counter(a=1, b=1), Counter(b=2)]:
+            self.assertRaises(guard.Rejected, guard.compare, Counter(a=2), got)
+        guard.compare(Counter(a=2), Counter(a=2, b=1))
+
+    def test_failure_stops(self):
+        self.assertRaises(guard.Rejected, guard.run, ".", ["git", "not-a-command"], {})
+
+    def test_metadata(self):
+        repo = {"full_name": guard.REPO}
+        base, head = "a"*40, "b"*40
+        p = dict(number=2, body="Closes #1", state="open",
+                 base=dict(ref="main", repo=repo, sha=base), head=dict(ref="topic", repo=repo, sha=head))
+        event = dict(number=2, repository=repo, pull_request=p)
+        i = dict(number=1, url="https://github.com/"+guard.REPO+"/issues/1", state="OPEN")
+        rows = [dict(p, merged_at=None)]
+        self.assertEqual(guard.metadata(event, p, i, base, rows), (head, []))
+        for bad in [dict(p, state="closed"), dict(p, base=dict(p["base"], ref="topic")),
+                    dict(p, head=dict(p["head"], sha=base)), dict(p, body="see #1")]:
+            self.assertRaises(guard.Rejected, guard.metadata, event, bad, i, base, rows)
+        self.assertRaises(guard.Rejected, guard.metadata, event, p, dict(i, state="CLOSED"), base, rows)
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(temp.name)
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "fixture")
+        git("config", "user.email", "synthetic@example.invalid")
+        self.base = self.add("a_test.ts", "original")
+        git("checkout", "-qb", "candidate")
+
+    def add(self, name, value, message="fixture"):
+        p = Path(name)
+        p.parent.mkdir(exist_ok=True, parents=True)
+        if value is None:
+            p.unlink()
+        else:
+            p.write_text(value)
+        git("add", "-A")
+        git("commit", "-qm", message)
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_normal(self):
+        guard.audit(self.base, self.add("file", "ok"), [])
+
+    def test_deleted_secret(self):
+        self.add("config", fake())
+        self.assertRaises(guard.Rejected, guard.audit, self.base, self.add("config", None), [])
+
+    def test_message(self):
+        bad = self.add("file", "ok", fake())
+        self.assertRaises(guard.Rejected, guard.audit, self.base, bad, [])
+
+    def test_large_intermediate(self):
+        self.add("data", "a"*guard.LIMIT)
+        self.assertRaises(guard.Rejected, guard.audit, self.base, self.add("data", None), [])
+
+    def test_unmerged(self):
+        foreign = self.add("file", "work")
+        head = self.add("extra", "mine")
+        self.assertRaises(guard.Rejected, guard.audit, self.base, head, [foreign])
+
+    def test_patch(self):
+        foreign = self.add("file", "work")
+        git("checkout", "-qb", "other", self.base)
+        self.add("extra", "mine")
+        head = self.add("file", "work")
+        self.assertRaises(guard.Rejected, guard.audit, self.base, head, [foreign])
+
+    def test_same_path(self):
+        foreign = self.add("file", "work")
+        git("checkout", "-qb", "other", self.base)
+        guard.audit(self.base, self.add("file", "independent"), [foreign])
+
+    def test_missing_suite(self):
+        self.assertRaises(guard.Rejected, guard.audit, self.base, self.add("a_test.ts", None), [])
+
+    def test_mixed(self):
+        self.add("business.ts", "change")
+        self.add("business.ts", None)
+        for f in guard.FILES:
+            head = self.add(f, "policy")
+        self.assertRaises(guard.Rejected, guard.audit, self.base, head, [], True)
+
+    def test_bootstrap(self):
+        for f in guard.FILES:
+            head = self.add(f, "policy")
+        guard.audit(self.base, head, [], True)
+
+
+if __name__ == "__main__":
+    unittest.main()
