@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   history:
+    outputs:
+      pair: ${{ steps.verified.outputs.pair }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -47,6 +49,7 @@ jobs:
           echo "::add-mask::$auth"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin 'refs/pull/*/head:refs/guard/*'
       - name: Verify complete history with main policy
+        id: verified
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -68,8 +71,11 @@ jobs:
             git show "HEAD:$policy" > "$RUNNER_TEMP/policy.py"
           fi
           python3 -IB "$RUNNER_TEMP/policy.py" history
+          echo "pair=$BASE:$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   regression:
+    outputs:
+      pair: ${{ steps.verified.outputs.pair }}
     needs: history
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -86,6 +92,7 @@ jobs:
           set -euo pipefail
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" deno@2.9.6 pnpm@10.28.2
       - name: Compare baseline and candidate test identities
+        id: verified
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -98,6 +105,7 @@ jobs:
           if ! git cat-file -e "$BASE:$policy"; then source="$HEAD_SHA"; fi
           git show "$source:$policy" > "$RUNNER_TEMP/trusted.py"
           PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH" python3 -IB "$RUNNER_TEMP/trusted.py" core "$BASE" "$HEAD_SHA"
+          echo "pair=$BASE:$HEAD_SHA" >> "$GITHUB_OUTPUT"
       - name: Exercise proposed policy on synthetic repositories
         run: python3 -IB .github/scripts/test_sscm_pr_guard.py
 
@@ -116,13 +124,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HISTORY: ${{ needs.history.result }}
-          TESTS: ${{ needs.regression.result }}
+          SSCM_BASE: ${{ github.event.pull_request.base.sha }}
+          SSCM_HEAD: ${{ github.event.pull_request.head.sha }}
+          SSCM_HISTORY: ${{ needs.history.result }}
+          SSCM_TESTS: ${{ needs.regression.result }}
+          SSCM_HISTORY_PAIR: ${{ needs.history.outputs.pair }}
+          SSCM_TEST_PAIR: ${{ needs.regression.outputs.pair }}
         run: |
           set -euo pipefail
-          test "$HISTORY" = success
-          test "$TESTS" = success
-          test "$(gh api repos/jianchuanqi/antchain/commits/main --jq .sha)" = "$BASE"
-          gh api "repos/jianchuanqi/antchain/pulls/$PR" | jq -e --arg sha "$HEAD_SHA" '.state == "open" and .base.ref == "main" and .head.sha == $sha'
+          # SSCM verdict v1
+          [[ "$SSCM_BASE" =~ ^[0-9a-f]{40}$ && "$SSCM_HEAD" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$SSCM_HISTORY" == success && "$SSCM_TESTS" == success ]] || exit 1
+          [[ "$SSCM_HISTORY_PAIR" == "$SSCM_BASE:$SSCM_HEAD" && "$SSCM_TEST_PAIR" == "$SSCM_BASE:$SSCM_HEAD" ]] || exit 1
+          # End SSCM verdict
+          test "$(gh api repos/jianchuanqi/antchain/commits/main --jq .sha)" = "$SSCM_BASE"
+          gh api "repos/jianchuanqi/antchain/pulls/$PR" | jq -e --arg sha "$SSCM_HEAD" '.state == "open" and .base.ref == "main" and .head.sha == $sha'

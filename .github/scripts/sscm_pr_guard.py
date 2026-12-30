@@ -133,7 +133,14 @@ def blob_bytes(obj):
     return git("cat-file", "blob", obj)
 
 
-def inspect_blob(name, old, new, evidence):
+# Only the header name changes in this reviewed synthetic test fixture.
+HEADER = '        headers: { "%s": "fake" },'
+OLD_HEADER = HEADER % "x-antchain-token"
+NEW_HEADER = HEADER % "authorization"
+RELEASES = "contracts/eco-label/releases/"
+
+
+def inspect_blob(name, old, new, evidence, baseline):
     path_policy(name)
     require(new[0] in ("100644", "100755"), "link or submodule")
     size = int(git("cat-file", "-s", new[1]))
@@ -148,7 +155,12 @@ def inspect_blob(name, old, new, evidence):
     a, b = (v.decode("utf-8", "replace").splitlines() for v in (prior, data))
     source = PurePosixPath(name).suffix.lower() in CODE
     for line in (collections.Counter(b) - collections.Counter(a)):
-        require(not sensitive(line, source), "possible sensitive value")
+        if sensitive(line, source):
+            require(is_test(name) and line == NEW_HEADER and baseline
+                    and a.count(OLD_HEADER) == b.count(NEW_HEADER) == 1
+                    and OLD_HEADER not in b and NEW_HEADER not in a
+                    and OLD_HEADER.encode() in blob_bytes(baseline[1]).splitlines(),
+                    "possible sensitive value")
 
 
 def revisions(base, head):
@@ -190,10 +202,12 @@ def audit(base, head, others, initial=False):
             before, after = left.get(name), right.get(name)
             if before == after or (sync is not None and after == sync.get(name)):
                 continue
+            require(not name.startswith(RELEASES) or after == main.get(name),
+                    "frozen release changed")
             touched.add(name)
             require(not sensitive(name), "unsafe filename")
             if after:
-                inspect_blob(name, before, after, evidence)
+                inspect_blob(name, before, after, evidence, main.get(name))
 
     for rev in current:
         pp = parents(rev)
@@ -316,15 +330,42 @@ def evm_tests(directory, env, files):
             proc.wait()
 
 
-def suite(directory, names, env):
+def prepare_contract(directory, env, base):
     contract = directory / "contracts/eco-label"
-    frozen = contract / "releases/unified-myfish-v1-20260813-r3/unified-registry"
+    release = contract / "releases/unified-myfish-v1-20260813-r3"
+    frozen = release / "unified-registry"
     unified = contract / "unified-registry"
-    require((frozen / "index.ts").read_bytes() == (unified / "assembly/index.ts").read_bytes(),
-            "unified source changed: rebuild and validate ABI before updating fixture")
-    (unified / "dist").mkdir(exist_ok=True)
-    for ext in ("abi", "wasc"):
-        shutil.copyfile(frozen / ("index." + ext), unified / "dist" / ("index." + ext))
+    for entry in (release / "SHA256SUMS").read_text().splitlines():
+        digest, name = entry.split()
+        require(hashlib.sha256((release / name).read_bytes()).hexdigest() == digest,
+                "frozen artifact mismatch")
+    source = unified / "assembly/index.ts"
+    dist = unified / "dist"
+    dist.mkdir()
+    artifacts = frozen
+    if source.read_bytes() != (frozen / "index.ts").read_bytes():
+        build = directory.parent / "candidate"
+        (build / "assembly").mkdir(parents=True)
+        (build / "config").mkdir()
+        for name in ("package.json", "tsconfig.json", "config/myfish.js"):
+            original = blob_bytes(base["contracts/eco-label/unified-registry/" + name][1])
+            require((unified / name).read_bytes() == original, "contract build inputs changed")
+            (build / name).write_bytes(original)
+        shutil.copyfile(source, build / "assembly/index.ts")
+        run(build, ["npm", "install", "--ignore-scripts", "--no-package-lock",
+                    "--no-audit", "--no-fund"], env)
+        run(build, ["node_modules/.bin/myfish", "compile"], env)
+        artifacts = build / "dist"
+        require((artifacts / "index.abi").read_bytes() == (frozen / "index.abi").read_bytes(),
+                "candidate ABI changed")
+        require((artifacts / "index.wasc").stat().st_size > 0, "empty candidate contract")
+        print("rebuilt candidate; ABI matches frozen release", flush=True)
+    for name in ("index.abi", "index.wasc"):
+        shutil.copyfile(artifacts / name, dist / name)
+
+
+def suite(directory, names, env, base):
+    prepare_contract(directory, env, base)
     run(directory, ["deno", "run", "--frozen", "--no-prompt", "--allow-read=.",
                     "--allow-env", "--allow-write=contracts/eco-label-evm/dist",
                     "--allow-net=help-static-aliyun-doc.aliyuncs.com",
@@ -358,12 +399,15 @@ def compare(expected, actual):
 
 
 def core(base, head):
+    baseline = tree(oid(base))
     counts = []
     for rev in (base, head):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             directory = root / "checkout"
             names = tree(oid(rev))
+            require(all(names.get(n) == entry for n, entry in baseline.items()
+                        if n.startswith(RELEASES)), "frozen release mismatch")
             for name, (mode, obj) in names.items():
                 require(mode in ("100644", "100755") and not name.startswith("/")
                         and ".." not in Path(name).parts, "nonregular input")
@@ -375,7 +419,7 @@ def core(base, head):
             env = {"HOME": td, "PATH": os.environ["PATH"], "CI": "true", "NO_COLOR": "1",
                    "DENO_DIR": str(root / "cache"), "DENO_NO_UPDATE_CHECK": "1"}
             print("isolated revision", rev, flush=True)
-            counts.append(suite(directory, names, env))
+            counts.append(suite(directory, names, env, baseline))
     compare(*counts)
 
 
