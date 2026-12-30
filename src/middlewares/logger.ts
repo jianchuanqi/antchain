@@ -13,7 +13,7 @@ export const loggerMiddleware: MiddlewareHandler = async (c, next) => {
   
   // Log request start
   console.log(
-    `[${new Date().toISOString()}] [${requestId}] --> ${c.req.method} ${c.req.url}`
+    `[${new Date().toISOString()}] [${requestId}] --> ${c.req.method}`
   );
   
   // Process the request
@@ -24,6 +24,6 @@ export const loggerMiddleware: MiddlewareHandler = async (c, next) => {
   
   // Log request completion - We'll get the status from the response
   console.log(
-    `[${new Date().toISOString()}] [${requestId}] <-- ${c.req.method} ${c.req.url} (${ms}ms)`
+    `[${new Date().toISOString()}] [${requestId}] <-- ${c.req.method} (${ms}ms)`
   );
 }; 

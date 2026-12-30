@@ -14,12 +14,17 @@ for (
   Deno.test(role + " task status and contract requests", async () => {
     const app = new Hono();
     const prefix = "/api/" + role;
-    app.use(prefix + "/*", authMiddleware);
+    app.use(
+      prefix + "/*",
+      authMiddleware(
+        role === "admin" ? "admin" : "node",
+        (request, scope) =>
+          scope === role && request.headers.get("authorization") === "fake",
+      ),
+    );
     app.route(prefix, router);
     const admin = role === "admin";
     const original = {
-      getAuthToken: service.getAuthToken,
-      validateToken: service.validateToken,
       getPrivacyTaskStatus: service.getPrivacyTaskStatus,
       callContract: service.callContract,
     };
@@ -34,7 +39,6 @@ for (
     });
     const serverError = failure("SERVER_ERROR", "服务器处理请求时发生错误");
     let result: ApiResponse | null = success;
-    let fallback: string | null = null;
     function reply(...args: unknown[]) {
       calls.push(args);
       if (!result) throw new Error("synthetic");
@@ -54,7 +58,7 @@ for (
         method: body === undefined ? "GET" : "POST",
         body,
         headers: {
-          "x-antchain-token": token,
+          "authorization": token,
           "content-type": "application/json",
         },
       });
@@ -63,18 +67,16 @@ for (
       assertEquals(calls.splice(0), args ? [args] : []);
       assertEquals(
         logs.splice(0).map(([label, e]) => [label, e instanceof Error]),
-        error ? [[error, true]] : [],
+        error ? [[error, false]] : [],
       );
     }
 
     try {
       console.error = (...args) => logs.push(args);
-      service.getAuthToken = () => Promise.resolve(fallback);
-      service.validateToken = (token) => Promise.resolve(token !== "invalid");
       service.getPrivacyTaskStatus = (...args) => reply("status", ...args);
       service.callContract = (...args) => reply("call", ...args);
       const missing = await app.request(prefix + "/privacy/tasks//status", {
-        headers: { "x-antchain-token": "fake" },
+        headers: { "authorization": "fake" },
       });
       assertEquals(missing.status, 404);
       assertEquals(calls, []);
@@ -94,8 +96,8 @@ for (
         outputTypes: ["string"],
         isLocalTransaction: true,
       };
-      const taskArgs = ["status", "t", "fake", scope];
-      const callArgs = ["call", defaults, "fake"];
+      const taskArgs = ["status", "t", undefined, scope];
+      const callArgs = ["call", defaults];
       await check(
         contract,
         JSON.stringify({
@@ -114,7 +116,7 @@ for (
         undefined,
         200,
         success,
-        ["status", "t", "fake", {
+        ["status", "t", undefined, {
           projectId: "p",
           envId: "e",
           appId: "a",
@@ -136,7 +138,7 @@ for (
           inputParamListStr: "[0,false]",
           outputTypes: [],
           isLocalTransaction: false,
-        }, "fake"],
+        }],
       );
       for (
         const invalid of [{ contractName: "sample" }, {
@@ -155,12 +157,11 @@ for (
         const path = isTask ? task : contract;
         const payload = isTask ? undefined : body;
         const args = isTask ? taskArgs : callArgs;
-        fallback = null;
         await check(
           path,
           payload,
           401,
-          failure("UNAUTHORIZED", "认证失败，无法获取访问令牌"),
+          failure("UNAUTHORIZED", "调用方未获授权"),
           undefined,
           "",
         );
@@ -168,19 +169,9 @@ for (
           path,
           payload,
           401,
-          failure("INVALID_TOKEN", "认证令牌无效或已过期"),
+          failure("UNAUTHORIZED", "调用方未获授权"),
           undefined,
           "invalid",
-        );
-        fallback = "fake-fallback";
-        result = success;
-        await check(
-          path,
-          payload,
-          200,
-          success,
-          isTask ? ["status", "t", "", scope] : ["call", defaults, ""],
-          "",
         );
         result = failure("CUSTOM", "synthetic");
         await check(path, payload, 500, result, args);
@@ -220,3 +211,23 @@ for (
     }
   });
 }
+
+Deno.test("server requires platform approval and reports only local health", async () => {
+  const { createApp } = await import("../server.ts");
+  const path = "/api/node/health";
+  assertEquals((await createApp().request(path)).status, 401);
+  const app = createApp(undefined, {
+    authorizeCaller: (_, role) => role === "node",
+  });
+  const response = await app.request(path);
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).data.blockchain.connected, null);
+  assertEquals(
+    (await app.request("/api/admin/privacy/tasks/t/status")).status,
+    401,
+  );
+  assertEquals(
+    (await app.request("/api/auth/token", { method: "POST" })).status,
+    404,
+  );
+});

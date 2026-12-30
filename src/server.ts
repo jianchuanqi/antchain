@@ -1,10 +1,9 @@
 import { defaultConfig, Hono } from "./deps.ts";
 import { adminRouter } from "./routes/admin.ts";
 import { nodeRouter } from "./routes/node.ts";
-import { authRouter } from "./routes/auth.ts";
 import { errorMiddleware } from "./middlewares/error.ts";
 import { loggerMiddleware } from "./middlewares/logger.ts";
-import { authMiddleware } from "./middlewares/auth.ts";
+import { type AuthorizeCaller, authMiddleware } from "./middlewares/auth.ts";
 import {
   configuredDevelopmentViewerResolver,
   EcoLabelService,
@@ -21,6 +20,7 @@ import {
 const appConfig = defaultConfig.app;
 
 export interface AppOptions {
+  authorizeCaller?: AuthorizeCaller;
   /** Gateway/IAM-verified identity resolver for the eco-label APIs. */
   viewerResolver?: ViewerResolver;
 }
@@ -51,15 +51,12 @@ export function createApp(
   app.use("*", errorMiddleware);
   app.use("*", loggerMiddleware);
 
-  // 身份验证路由 - 用于身份验证操作(无需认证)
-  app.route("/api/auth", authRouter);
-
   // 管理员路由 - 用于主节点操作(需要认证)
-  app.use("/api/admin/*", authMiddleware);
+  app.use("/api/admin/*", authMiddleware("admin", options.authorizeCaller));
   app.route("/api/admin", adminRouter);
 
   // 节点路由 - 用于数据节点操作(需要认证)
-  app.use("/api/node/*", authMiddleware);
+  app.use("/api/node/*", authMiddleware("node", options.authorizeCaller));
   app.route("/api/node", nodeRouter);
 
   // Public verification is anonymous. Every non-public eco operation requires

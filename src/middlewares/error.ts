@@ -23,7 +23,7 @@ export const errorMiddleware: MiddlewareHandler = async (c, next) => {
     }
 
     // Log the error
-    console.error(`[ERROR] ${status} - ${message}`, err);
+    console.error(`[ERROR] ${status}`);
 
     // Send JSON response
     return c.json({
