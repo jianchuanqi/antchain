@@ -87,8 +87,11 @@ Deno.test("data logs omit requests, results, decoded data and errors", () =>
       BlockchainAuth.prototype.getToken = () =>
         Promise.resolve(++calls === 1 ? null : marker);
       assertEquals((await client.depositData(params)).code, "AUTH_ERROR");
-      let body: { token?: string } = {};
-      globalThis.fetch = (_, init) => {
+      let body: { token?: string; content?: string } = {};
+      let route = "";
+      globalThis.fetch = (url, init) => {
+        route = String(url);
+        assert(init?.signal instanceof AbortSignal);
         body = JSON.parse(String(init?.body));
         return Promise.resolve(
           Response.json({ success: true, data: marker, message: marker }),
@@ -96,11 +99,13 @@ Deno.test("data logs omit requests, results, decoded data and errors", () =>
       };
       assertEquals((await client.depositData(params)).data, marker);
       assertEquals(body?.token, marker);
+      assertEquals(body.content, marker);
       assertEquals(
         (await client.queryData({ hash: marker }, marker)).data,
         marker,
       );
       assertEquals((await client.queryReceipt(marker, marker)).data, marker);
+      assertEquals(route, config.restUrl + "/api/contract/chainCall");
       assertEquals(calls, 2);
     } finally {
       BlockchainAuth.prototype.getToken = original;

@@ -25,26 +25,26 @@ for (const [name, invoke] of Object.entries(methods)) {
     const original = globalThis.fetch;
     globalThis.fetch = (_url, options) => {
       const body = JSON.parse(String(options?.body));
-      events.push(
-        name === "deployContract"
-          ? new Headers(options?.headers).get("Authorization")!
-          : body.token,
-      );
+      assertEquals(options?.signal instanceof AbortSignal, true);
+      if (name === "deployContract") {
+        assertEquals(body.method, "DEPLOYWASMCONTRACT");
+        assertEquals(body.contractCode, "mock");
+        assertEquals(body.orderId.length, 36);
+      }
+      events.push(body.token);
       return Promise.resolve(Response.json({ success: true }));
     };
     try {
       const direct = invoke(client, "provided");
-      const sent = (value: string) =>
-        name === "deployContract" ? "Bearer " + value : value;
-      assertEquals(events, [sent("provided")]);
+      assertEquals(events, ["provided"]);
       assertEquals(await direct, { success: true });
       events.length = 0;
       const fallback = invoke(client);
       assertEquals(events, ["auth"]);
       await Promise.resolve();
-      assertEquals(events, ["auth", sent("issued")]);
+      assertEquals(events, ["auth", "issued"]);
       assertEquals(await fallback, { success: true });
-      assertEquals(events, ["auth", sent("issued")]);
+      assertEquals(events, ["auth", "issued"]);
 
       events.length = 0;
       issued = null;

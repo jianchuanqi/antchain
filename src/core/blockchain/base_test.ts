@@ -14,7 +14,9 @@ Deno.test("blockchain debug output contains only method and status", async () =>
   try {
     globalThis.fetch = (input, options) => {
       assertEquals(input, url);
+      assertEquals(options?.signal instanceof AbortSignal, true);
       assertEquals(options, {
+        signal: options?.signal,
         method: "POST",
         headers,
         body: JSON.stringify(body),

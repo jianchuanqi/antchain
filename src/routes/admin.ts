@@ -219,11 +219,14 @@ router.post("/contracts/deploy", async (c) => {
       }, Status.BadRequest);
     }
     
+    if (body.sourceCodeType || body.constructorParams?.length ||
+        (Object.hasOwn(body, "constructor") && Object.keys(body.constructor ?? {}).length)) {
+      return c.json({ success: false, code: "UNSUPPORTED_DEPLOYMENT" }, 400);
+    }
     const deployParams = {
       contractName: body.contractName,
       contractCode: body.contractCode,
-      constructor: body.constructor || {},
-      gas: body.gas || 0
+      gas: body.gas
     };
     
     // 调用区块链服务部署合约

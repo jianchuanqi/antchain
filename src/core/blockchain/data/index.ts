@@ -90,7 +90,7 @@ export class BlockchainData {
         'accessId': this.config.accessId,
         'account': params.account || this.config.account,
         'bizid': params.bizId || this.config.bizId,
-        'content': params.data ? JSON.stringify(params.data) : '',
+        'content': typeof params.data === 'string' ? params.data : JSON.stringify(params.data),
         'gas': 0,
         'method': 'DEPOSIT',
         'mykmsKeyId': this.config.kmsKeyId,
@@ -112,6 +112,7 @@ export class BlockchainData {
       
       // Send request
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: headers,
         body: JSON.stringify(requestBody)
@@ -204,6 +205,7 @@ export class BlockchainData {
       
       // Send request
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: headers,
         body: JSON.stringify(requestBody)
@@ -231,7 +233,7 @@ export class BlockchainData {
       }
       token = authToken;
     }
-    const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
+    const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCall}`;
     const requestBody = {
       'accessId': this.config.accessId,
       'bizid': this.config.bizId,
@@ -243,6 +245,7 @@ export class BlockchainData {
       ...defaultHeaders
     };
     const response = await fetch(url, {
+      signal: AbortSignal.timeout(30_000),
       method: 'POST',
       headers: headers,
       body: JSON.stringify(requestBody)
