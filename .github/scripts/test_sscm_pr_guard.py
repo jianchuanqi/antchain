@@ -3,6 +3,7 @@ from collections import Counter
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -17,6 +18,28 @@ def fake():
 
 
 class Policy(unittest.TestCase):
+    def test_workflow_verdict(self):
+        workflow = (Path(__file__).resolve().parents[2] / guard.FLOW).read_text()
+        _, block = workflow.split("# SSCM verdict v1")
+        script, _ = block.split("# End SSCM verdict")
+        base, head = "a"*40, "b"*40
+        pair = f"{base}:{head}"
+        valid = dict(SSCM_BASE=base, SSCM_HEAD=head, SSCM_HISTORY="success",
+                     SSCM_TESTS="success", SSCM_HISTORY_PAIR=pair, SSCM_TEST_PAIR=pair)
+
+        def passes(**changes):
+            return subprocess.run(["bash", "-eu", "-c", script], env=valid | changes).returncode == 0
+
+        self.assertTrue(passes())
+        for key in ("SSCM_HISTORY_PAIR", "SSCM_TEST_PAIR"):
+            for wrong in ("", f"{head}:{head}", f"{base}:{base}"):
+                self.assertFalse(passes(**{key: wrong}))
+        for key in ("SSCM_HISTORY", "SSCM_TESTS"):
+            for result in ("failure", "skipped", "cancelled", ""):
+                self.assertFalse(passes(**{key: result}))
+        bad = f"{base}:{head.upper()}"
+        self.assertFalse(passes(SSCM_HEAD=head.upper(), SSCM_HISTORY_PAIR=bad, SSCM_TEST_PAIR=bad))
+
     def test_assignment(self):
         for line in [fake(), "x(); " + fake(), "auth_" + "token" + ": " + "'example123'",
                      "secret" + " = " + '"example123"', "apiKey" + " = 987654",
