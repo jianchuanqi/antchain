@@ -29,7 +29,10 @@ class DatasetDemo extends AbstractRestApiDataFetchAdaptor<DatasetRequest, ApiDat
     @Override
     Request.Builder createNewCall(DatasetRequest validatedCondition, String token) throws Exception {
 
-        String url = 'https://qgzvkongdjqiiamzbbts.supabase.co/functions/v1/embed'
+        String url = System.getenv("DATASET_REQUEST_URL");
+        if (url == null || url.trim().isEmpty()) {
+            throw new IllegalStateException("DATASET_REQUEST_URL is required");
+        }
 
         // Create a JSON object for the request body
         JSONObject requestBody = new JSONObject()

@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
   buildDynamicParamFromStaticParam,
   connectParamMap,
@@ -91,4 +91,19 @@ Deno.test({
     assert(result.data?.result.coDatasetId);
     assert(result.data?.sampleData);
   },
+});
+
+Deno.test("TCS requires explicit endpoint and tenant before signing", async () => {
+  for (
+    const config of [{ restUrl: "", tenantId: "test" }, {
+      restUrl: "https://example.invalid",
+      tenantId: "",
+    }]
+  ) {
+    await assertRejects(
+      () => new TcsClient(config).getNodeStatus(),
+      Error,
+      "endpoint and tenant",
+    );
+  }
 });
