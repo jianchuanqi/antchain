@@ -48,7 +48,12 @@ Artifacts are written to `dist/`:
 The constructor has no arguments. The platform deployment account is assigned
 the admin, algorithm-admin, label-issuer and lifecycle roles through
 `msg.sender`. A production operator can grant separate accounts and then remove
-operational roles from the deployment account.
+operational roles from the deployment account. Grant a successor before removing
+the final administrator. Linking two unexpired labels requires both the issuer
+and lifecycle roles. Read the recorded reason commitment with
+`revocationReasonHash(keccak256(bytes(labelId)))`. Identical issuance retries
+return the prior digest even after the rule changes. These changes apply to
+new deployments only.
 
 ## AntChain platform deployment boundary
 

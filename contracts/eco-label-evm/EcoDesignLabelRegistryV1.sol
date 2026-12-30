@@ -119,6 +119,9 @@ contract EcoDesignLabelRegistryV1 {
         _;
     }
 
+    uint256 private adminCount;
+    mapping(bytes32 => bytes32) public revocationReasonHash;
+
     constructor() public {
         grantRoleInternal(DEFAULT_ADMIN_ROLE, msg.sender);
         grantRoleInternal(ALGORITHM_ADMIN_ROLE, msg.sender);
@@ -144,6 +147,10 @@ contract EcoDesignLabelRegistryV1 {
     {
         bytes32 assignmentKey = roleAssignmentKey(role, account);
         if (roles[assignmentKey]) {
+            if (role == DEFAULT_ADMIN_ROLE) {
+                require(adminCount > 1, "LAST_ADMIN");
+                adminCount--;
+            }
             roles[assignmentKey] = false;
             emit RoleRevoked(role, account, msg.sender);
         }
@@ -382,13 +389,17 @@ contract EcoDesignLabelRegistryV1 {
         requireCommitment(reasonHash);
         bytes32 labelKey = keyOf(labelId);
         LabelRecord storage record = requireLabel(labelKey);
-        if (record.status == LabelStatus.REVOKED) return;
+        if (record.status == LabelStatus.REVOKED) {
+            require(revocationReasonHash[labelKey] == reasonHash, "REASON_CONFLICT");
+            return;
+        }
         require(
             record.status != LabelStatus.SUPERSEDED &&
             record.status != LabelStatus.EXPIRED,
             "INVALID_TRANSITION"
         );
         LabelStatus oldStatus = record.status;
+        revocationReasonHash[labelKey] = reasonHash;
         record.status = LabelStatus.REVOKED;
         record.updatedAt = uint64(block.timestamp);
         emit LabelStatusChanged(
@@ -432,6 +443,7 @@ contract EcoDesignLabelRegistryV1 {
     function supersedeLabel(string previousLabelId, string newLabelId)
         public
         onlyRole(LABEL_ISSUER_ROLE)
+        onlyRole(LABEL_LIFECYCLE_ROLE)
     {
         bytes32 previousKey = keyOf(previousLabelId);
         LabelRecord storage previous = requireLabel(previousKey);
@@ -448,6 +460,8 @@ contract EcoDesignLabelRegistryV1 {
             previous.status == LabelStatus.SUSPENDED,
             "INVALID_TRANSITION"
         );
+        require(previous.expiresAt == 0 || previous.expiresAt > block.timestamp, "LABEL_EXPIRED");
+        require(replacement.expiresAt == 0 || replacement.expiresAt > block.timestamp, "LABEL_EXPIRED");
         require(replacement.status == LabelStatus.ACTIVE, "INVALID_REPLACEMENT");
         require(
             bytes(replacement.previousLabelId).length == 0 ||
@@ -575,6 +589,18 @@ contract EcoDesignLabelRegistryV1 {
         requireCommitment(request.evidenceHash);
         requireCommitment(request.authorizationHash);
         requireCommitment(request.proofHash);
+        bytes32 labelKey = keyOf(request.labelId);
+        bytes32 taskKey = keyOf(request.taskId);
+        payloadDigest = issuePayloadDigest(request, previousLabelId, msg.sender);
+        LabelRecord storage existing = labels[labelKey];
+        if (existing.status != LabelStatus.NONE) {
+            require(
+                existing.payloadDigest == payloadDigest &&
+                labelByTask[taskKey] == labelKey,
+                "LABEL_CONFLICT"
+            );
+            return existing.payloadDigest;
+        }
         require(
             request.expiresAt == 0 || request.expiresAt > block.timestamp,
             "INVALID_EXPIRY"
@@ -589,18 +615,6 @@ contract EcoDesignLabelRegistryV1 {
             "ALGORITHM_NOT_ACTIVE"
         );
 
-        bytes32 labelKey = keyOf(request.labelId);
-        bytes32 taskKey = keyOf(request.taskId);
-        payloadDigest = issuePayloadDigest(request, previousLabelId, msg.sender);
-        LabelRecord storage existing = labels[labelKey];
-        if (existing.status != LabelStatus.NONE) {
-            require(
-                existing.payloadDigest == payloadDigest &&
-                labelByTask[taskKey] == labelKey,
-                "LABEL_CONFLICT"
-            );
-            return existing.payloadDigest;
-        }
         require(labelByTask[taskKey] == bytes32(0), "TASK_CONFLICT");
 
         uint64 timestamp = uint64(block.timestamp);
@@ -750,6 +764,7 @@ contract EcoDesignLabelRegistryV1 {
     function grantRoleInternal(bytes32 role, identity account) internal {
         bytes32 assignmentKey = roleAssignmentKey(role, account);
         if (!roles[assignmentKey]) {
+            if (role == DEFAULT_ADMIN_ROLE) adminCount++;
             roles[assignmentKey] = true;
             emit RoleGranted(role, account, msg.sender);
         }
