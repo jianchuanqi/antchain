@@ -1,4 +1,4 @@
-import { canRevokeLabel } from './verification.js'
+import { canRevokeLabel, matchesLabelFilter } from './verification.js'
 import { useEffect, useMemo, useState } from 'react'
 import { Archive, ArrowClockwise, CheckCircle, ClipboardText, Copy, Cube, Database, Eye, FileText, FloppyDisk, Funnel, GearSix, Info, Leaf, LockKey, MagnifyingGlass, Plus, QrCode, SealCheck, ShieldCheck, SlidersHorizontal, Sparkle, Trash, TrendUp, UploadSimple, Users, WarningCircle, XCircle } from '@phosphor-icons/react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -46,7 +46,7 @@ function DataWorkspace() {
 function Labels({ label }) {
   const [items, setItems] = useState([]); const [loading, setLoading] = useState(true); const [selected, setSelected] = useState(null); const [filter, setFilter] = useState('全部'); const [feedback, setFeedback] = useState('')
   useEffect(() => { let live = true; fetch('/api/eco/labels', {headers}).then(r => r.ok ? r.json() : Promise.reject()).then(b => { if (live) setItems(normalizeList(b).map(normalizeLabel).filter(Boolean)) }).catch(() => live && setItems(fallbackLabels.map(normalizeLabel).filter(Boolean))).finally(() => live && setLoading(false)); return () => {live = false} }, [label.id])
-  const rows = useMemo(() => { const localLabel = normalizeLabel({...label, status: 'PENDING', productName: '氢能储能一体机 HES-1000'}); const merged = localLabel && !items.some(x => x.id === localLabel.id) ? [localLabel, ...items] : items; return (filter === '全部' ? merged : merged.filter(x => (x.status || 'PENDING') === filter)).filter(x => x.id) }, [items, label, filter])
+  const rows = useMemo(() => { const localLabel = normalizeLabel({...label, status: 'PENDING', productName: '氢能储能一体机 HES-1000'}); const merged = localLabel && !items.some(x => x.id === localLabel.id) ? [localLabel, ...items] : items; return merged.filter(x => x.id && matchesLabelFilter(x.status, filter)) }, [items, label, filter])
   const current = rows.find(item => item.id === selected?.id) || rows[0]
   const canRevoke = canRevokeLabel(current)
   async function revoke() {

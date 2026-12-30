@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canRevokeLabel, verificationText } from '../src/verification.js'
+import { canRevokeLabel, matchesLabelFilter, verificationText } from '../src/verification.js'
 
 test('only matching active labels with all local checks can pass', () => {
   const verification = { inputCommitment: true, algorithmCommitment: true, resultCommitment: true, evidenceHashConsistent: true, ledgerConfirmed: false }
@@ -23,4 +23,12 @@ test('revocation is available after issuance and disabled while awaiting confirm
 test('a failed revocation can still be retried for a legacy label', () => {
   assert.equal(canRevokeLabel({ status: 'PENDING_CHAIN', ledger: { status: 'FAILED' } }), true)
   assert.equal(canRevokeLabel({ status: 'CHAIN_FAILED', ledger: { status: 'FAILED' } }), false)
+})
+
+test('pending filter includes both pending actions and preserves the original categories', () => {
+  const statuses = ['ACTIVE', 'PENDING', 'PENDING_CHAIN', 'PENDING_REVOCATION', 'CHAIN_FAILED', 'REVOKED', undefined]
+  const shown = filter => statuses.filter(status => matchesLabelFilter(status, filter))
+  assert.deepEqual(shown('全部'), statuses)
+  assert.deepEqual(shown('PENDING'), ['PENDING', 'PENDING_CHAIN', 'PENDING_REVOCATION', undefined])
+  assert.deepEqual(shown('REVOKED'), ['REVOKED'])
 })

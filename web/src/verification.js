@@ -16,3 +16,8 @@ export function canRevokeLabel(label) {
   if (label?.status === 'PENDING_CHAIN') return label.ledger?.status === 'FAILED'
   return ['ACTIVE', 'SUSPENDED', 'EXPIRED'].includes(label?.status)
 }
+
+export function matchesLabelFilter(status, filter) {
+  if (filter === 'PENDING') return !status || ['PENDING', 'PENDING_CHAIN', 'PENDING_REVOCATION'].includes(status)
+  return filter === '全部' || status === filter
+}
