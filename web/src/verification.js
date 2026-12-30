@@ -1,0 +1,12 @@
+export function verificationText(body, id) {
+  const data = body?.data
+  if (body?.success !== true || data?.labelId !== id) return '未取得对应标识的查验结果'
+  const checks = data.verification
+  const ledger = data.ledger?.status
+  const summary = `标识状态 ${data.status || '未知'}，存证状态 ${ledger || '未知'}`
+  if (data.status !== 'ACTIVE' || ledger !== 'CONFIRMED') return summary
+  const valid = ['inputCommitment', 'algorithmCommitment', 'resultCommitment', 'evidenceHashConsistent']
+    .every(key => checks?.[key] === true)
+  if (!valid) return `${summary}，本地完整性校验未通过`
+  return `本地完整性校验通过，${checks.ledgerConfirmed === true ? '链上已确认' : '未确认链上存证'}`
+}
