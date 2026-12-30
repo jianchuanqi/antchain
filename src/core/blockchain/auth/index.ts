@@ -209,6 +209,7 @@ export class BlockchainAuth {
       
       // Use Deno fetch
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: headers,
         body: JSON.stringify(params)

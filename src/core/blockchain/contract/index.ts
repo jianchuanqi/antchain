@@ -77,6 +77,7 @@ export class BlockchainContract {
         // 不需要Authorization头，token已在body
       };
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: headers,
         body: JSON.stringify(requestBody)
@@ -84,7 +85,7 @@ export class BlockchainContract {
 
       return await parseResponse(response);
     } catch (error) {
-      console.error('Error calling contract method:', error);
+      console.error('Error calling contract method:');
       return {
         success: false,
         message: 'Failed to call contract method',
@@ -103,36 +104,31 @@ export class BlockchainContract {
     params: ContractDeployParams,
     token?: string
   ): Promise<ApiResponse> {
+    if (params.sourceCodeType || params.constructorParams?.length) {
+      return { success: false, code: 'UNSUPPORTED_DEPLOYMENT', message: 'Expected a WASM package without constructor arguments' };
+    }
     try {
       token ||= (await this.auth.getToken()) ?? '';
       if (!token) return authenticationFailed();
 
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
       
-      // Prepare request body
-      const requestBody = {
-        ...params,
-        txId: generateUUID(), // Generate transaction ID
-        timestamp: new Date().toISOString()
-      };
-      
-      // Prepare headers
-      const headers = {
-        ...defaultHeaders,
-        'Authorization': `Bearer ${token}`
-      };
-      
-      // Send request
-      const response = await sendRequest(
-        url,
-        'POST',
-        headers,
-        requestBody
-      );
-      
+      const response = await sendRequest(url, 'POST', defaultHeaders, {
+        method: 'DEPLOYWASMCONTRACT',
+        token,
+        accessId: this.config.accessId,
+        bizid: this.config.bizId,
+        account: this.config.account,
+        tenantid: this.config.tenantId,
+        mykmsKeyId: this.config.kmsKeyId,
+        orderId: generateUUID(),
+        contractName: params.contractName,
+        contractCode: params.contractCode,
+        gas: params.gas ?? 100_000_000,
+      });
       return await parseResponse(response);
     } catch (error) {
-      console.error('Error deploying contract:', error);
+      console.error('Error deploying contract:');
       return {
         success: false,
         message: 'Failed to deploy contract',
@@ -152,7 +148,6 @@ export class BlockchainContract {
       if (!token) return authenticationFailed();
       const url = `${this.config.restUrl}${blockChainEndpoint.contract.chainCallForBiz}`;
       const orderId = generateUUID();
-      console.log('orderId:', orderId);
       const requestBody = {
         orderId: orderId,
         bizid: this.config.bizId,
@@ -180,7 +175,7 @@ export class BlockchainContract {
       );
       return await parseResponse(response);
     } catch (error) {
-      console.error('Error calling WASM contract:', error);
+      console.error('Error calling WASM contract:');
       return {
         success: false,
         message: 'Failed to call WASM contract',
@@ -229,7 +224,7 @@ export class BlockchainContract {
       );
       return await parseResponse(response);
     } catch (error) {
-      console.error('Error setting contract name:', error);
+      console.error('Error setting contract name:');
       return {
         success: false,
         message: 'Failed to set contract name',

@@ -25,35 +25,6 @@ export class BlockchainService {
   }
 
   /**
-   * 验证token是否有效
-   * @param token 要验证的token
-   * @returns 验证结果
-   */
-  static async validateToken(token?: string): Promise<boolean> {
-    try {
-      if (!token) {
-        // 如果没有token，返回false
-        return false;
-      }
-      return true;
-
-      // 尝试使用token调用一个简单的区块链API来验证其有效性
-      // 这里使用合约调用来测试token，如果token无效会抛出错误
-      const result = await blockchain.contract.callWasmContract(
-        token,
-        "GetName()",
-      );
-
-      // 如果调用成功（无论业务逻辑是否成功），说明token有效
-      // 如果token无效，区块链API会返回认证错误
-      return result.success !== false;
-    } catch (error) {
-      console.error("Token validation error:", error);
-      return false;
-    }
-  }
-
-  /**
    * 存储数据到区块链
    * @param data 要存储的数据
    * @param token 认证token（可选）
@@ -64,7 +35,7 @@ export class BlockchainService {
       const result = await blockchain.data.depositData({ data: data }, token);
       return result;
     } catch (error) {
-      console.error("Data storage error:", error);
+      console.error("Data storage error:");
       return {
         success: false,
         message: "Failed to store data",
@@ -87,7 +58,7 @@ export class BlockchainService {
       const result = await blockchain.data.queryData(params, token);
       return result;
     } catch (error) {
-      console.error("Data query error:", error);
+      console.error("Data query error:");
       return {
         success: false,
         message: "Failed to query data",
@@ -110,7 +81,7 @@ export class BlockchainService {
       const result = await blockchain.data.queryReceipt(txHash, token);
       return result;
     } catch (error) {
-      console.error("Transaction query error:", error);
+      console.error("Transaction query error:");
       return {
         success: false,
         message: "Failed to query transaction",
@@ -133,7 +104,7 @@ export class BlockchainService {
       const result = await blockchain.contract.callMethod(params, token);
       return result;
     } catch (error) {
-      console.error("Contract call error:", error);
+      console.error("Contract call error:");
       return {
         success: false,
         message: "Failed to call contract",
@@ -156,7 +127,7 @@ export class BlockchainService {
       const result = await blockchain.contract.deployContract(params, token);
       return result;
     } catch (error) {
-      console.error("Contract deployment error:", error);
+      console.error("Contract deployment error:");
       return {
         success: false,
         message: "Failed to deploy contract",
@@ -188,7 +159,7 @@ export class BlockchainService {
         tenantId: params.tenantId,
       });
     } catch (error) {
-      console.error("Privacy task creation error:", error);
+      console.error("Privacy task creation error:");
       return {
         success: false,
         message: "Failed to create TCS privacy instance",
@@ -231,7 +202,7 @@ export class BlockchainService {
           "TCS privacy instances use authorized platform datasets; direct data push is a legacy /privacy/task operation and is not supported.",
       });
     } catch (error) {
-      console.error("Privacy data push error:", error);
+      console.error("Privacy data push error:");
       return Promise.resolve({
         success: false,
         message: "Failed to push privacy data",
@@ -260,7 +231,7 @@ export class BlockchainService {
         instanceId: taskId,
       }, scope.tenantId);
     } catch (error) {
-      console.error("Privacy task status query error:", error);
+      console.error("Privacy task status query error:");
       return {
         success: false,
         message: "Failed to query task status",
@@ -289,7 +260,7 @@ export class BlockchainService {
         instanceId: taskId,
       }, scope.tenantId);
     } catch (error) {
-      console.error("Privacy result query error:", error);
+      console.error("Privacy result query error:");
       return {
         success: false,
         message: "Failed to get privacy result",
@@ -318,7 +289,7 @@ export class BlockchainService {
           "TCS cancel must call the platform instance stop workflow; legacy /privacy/task cancel is not used.",
       });
     } catch (error) {
-      console.error("Privacy task cancellation error:", error);
+      console.error("Privacy task cancellation error:");
       return Promise.resolve({
         success: false,
         message: "Failed to cancel privacy task",

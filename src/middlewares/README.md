@@ -15,24 +15,7 @@
 
 ### 认证中间件 (authMiddleware)
 
-验证请求中的认证token并将其附加到上下文中。
-
-```typescript
-import { authMiddleware } from './middlewares/auth.ts';
-
-// 在路由中使用
-app.use('/api/admin/*', authMiddleware);
-```
-
-**功能**:
-- 从`Authorization`头获取Bearer token
-- 如果未提供token，自动获取区块链认证token
-- 验证token有效性
-- 将token和认证状态添加到请求上下文
-
-**上下文变量**:
-- `token`: 有效的认证token
-- `authenticated`: 认证状态 (boolean)
+通过 createApp 的 authorizeCaller(request, scope) 接入平台身份核验。平台应核对调用者与 admin 或 node 操作范围。未配置、核验失败或异常时拒绝。链凭据仅由服务端管理。已移除 HTTP 令牌分发、刷新和验证接口。节点健康检查仅代表服务响应，链连接状态未知。
 
 ### 错误处理中间件 (errorMiddleware)
 
@@ -54,56 +37,6 @@ import { loggerMiddleware } from './middlewares/logger.ts';
 
 // 全局使用
 app.use('*', loggerMiddleware);
-```
-
-## 与业务服务的集成
-
-中间件通过 `BlockchainService` 与区块链核心功能集成：
-
-```typescript
-import { BlockchainService } from "../services/blockchain.ts";
-
-// 在中间件中使用服务
-const token = await BlockchainService.getAuthToken();
-const isValid = await BlockchainService.validateToken(token);
-```
-
-## 使用示例
-
-### 基本中间件配置
-
-```typescript
-import { Hono } from "./deps.ts";
-import { 
-  authMiddleware, 
-  errorMiddleware, 
-  loggerMiddleware 
-} from "./middlewares/index.ts";
-
-const app = new Hono();
-
-// 全局中间件
-app.use('*', errorMiddleware);
-app.use('*', loggerMiddleware);
-
-// 认证保护的路由
-app.use('/api/admin/*', authMiddleware);
-app.use('/api/node/*', authMiddleware);
-```
-
-### 在路由中访问中间件数据
-
-```typescript
-// 在需要认证的路由中
-router.post("/some-endpoint", async (c) => {
-  const token = c.get('token');           // 从认证中间件获取
-  const authenticated = c.get('authenticated');
-  
-  // 使用token调用业务服务
-  const result = await BlockchainService.someOperation(data, token);
-  
-  return c.json(result);
-});
 ```
 
 ## 与旧版本的区别

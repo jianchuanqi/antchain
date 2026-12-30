@@ -17,11 +17,6 @@ async function testAuth() {
     const token = await BlockchainService.getAuthToken();
     console.log('✅ Token获取成功:', token ? '已获取' : '获取失败');
     
-    if (token) {
-      // 验证token
-      const isValid = await BlockchainService.validateToken(token);
-      console.log('✅ Token验证结果:', isValid ? '有效' : '无效');
-    }
   } catch (error) {
     console.error('❌ 认证测试失败:', error);
   }

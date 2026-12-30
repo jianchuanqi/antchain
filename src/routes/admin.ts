@@ -32,7 +32,6 @@ router.get("/compute-types", (c) => {
 router.post("/privacy/tasks", async (c) => {
   try {
     const body = await c.req.json().catch(() => ({}));
-    const token = c.req.header('x-antchain-token') || '';
 
     // 旧的 /privacy/task API 不存在；这里改为创建TCS平台应用实例。
     if (body.computeType && !Object.values(PrivacyComputeType).includes(body.computeType)) {
@@ -54,7 +53,7 @@ router.post("/privacy/tasks", async (c) => {
     };
     
     // 调用区块链服务创建任务
-    const result = await BlockchainService.createPrivacyTask(params, token);
+    const result = await BlockchainService.createPrivacyTask(params);
     
     if (result.success) {
       return c.json({
@@ -70,7 +69,7 @@ router.post("/privacy/tasks", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Create privacy task error:", error);
+    console.error("Create privacy task error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -95,7 +94,7 @@ router.post("/privacy/tasks/run", async (c) => {
 
     return c.json(result, result.success ? Status.Created : Status.InternalServerError);
   } catch (error) {
-    console.error("Run privacy task error:", error);
+    console.error("Run privacy task error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -119,7 +118,6 @@ router.get("/privacy/tasks/:taskId/status",
 router.get("/privacy/tasks/:taskId/result", async (c) => {
   try {
     const taskId = c.req.param('taskId');
-    const token = c.req.header('x-antchain-token') || '';
     
     if (!taskId) {
       return c.json({
@@ -130,7 +128,7 @@ router.get("/privacy/tasks/:taskId/result", async (c) => {
     }
     
     // 调用区块链服务获取计算结果
-    const result = await BlockchainService.getPrivacyResult(taskId, token, {
+    const result = await BlockchainService.getPrivacyResult(taskId, undefined, {
       projectId: c.req.query('projectId'),
       envId: c.req.query('envId'),
       appId: c.req.query('appId'),
@@ -150,7 +148,7 @@ router.get("/privacy/tasks/:taskId/result", async (c) => {
       }, Status.BadRequest);
     }
   } catch (error) {
-    console.error("Get task result error:", error);
+    console.error("Get task result error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -166,7 +164,6 @@ router.get("/privacy/tasks/:taskId/result", async (c) => {
 router.delete("/privacy/tasks/:taskId", async (c) => {
   try {
     const taskId = c.req.param('taskId');
-    const token = c.req.header('x-antchain-token') || '';
     
     if (!taskId) {
       return c.json({
@@ -181,7 +178,7 @@ router.delete("/privacy/tasks/:taskId", async (c) => {
     const reason = body.reason || "管理员取消";
     
     // 调用区块链服务取消任务
-    const result = await BlockchainService.cancelPrivacyTask(taskId, reason, token);
+    const result = await BlockchainService.cancelPrivacyTask(taskId, reason);
     
     if (result.success) {
       return c.json({
@@ -196,7 +193,7 @@ router.delete("/privacy/tasks/:taskId", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Cancel task error:", error);
+    console.error("Cancel task error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -212,7 +209,6 @@ router.delete("/privacy/tasks/:taskId", async (c) => {
 router.post("/contracts/deploy", async (c) => {
   try {
     const body = await c.req.json();
-    const token = c.req.header('x-antchain-token') || '';
     
     // 验证必要字段
     if (!body.contractCode || !body.contractName) {
@@ -223,15 +219,18 @@ router.post("/contracts/deploy", async (c) => {
       }, Status.BadRequest);
     }
     
+    if (body.sourceCodeType || body.constructorParams?.length ||
+        (Object.hasOwn(body, "constructor") && Object.keys(body.constructor ?? {}).length)) {
+      return c.json({ success: false, code: "UNSUPPORTED_DEPLOYMENT" }, 400);
+    }
     const deployParams = {
       contractName: body.contractName,
       contractCode: body.contractCode,
-      constructor: body.constructor || {},
-      gas: body.gas || 0
+      gas: body.gas
     };
     
     // 调用区块链服务部署合约
-    const result = await BlockchainService.deployContract(deployParams, token);
+    const result = await BlockchainService.deployContract(deployParams);
     
     if (result.success) {
       return c.json({
@@ -247,7 +246,7 @@ router.post("/contracts/deploy", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Deploy contract error:", error);
+    console.error("Deploy contract error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",

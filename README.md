@@ -16,7 +16,7 @@ deno run -A src/examples/blockchain-data-example.ts
 
 The privacy-computing workflow uses the TCS platform APIs, not the legacy
 blockchain `/privacy/task` path. Configure `.env` with `ISV_APIAUTH_AK` and
-`ISV_APIAUTH_SK`; optional overrides are `TCS_REST_URL`, `TCS_TENANT_ID`,
+`ISV_APIAUTH_SK`; configure the endpoint, tenant and applicable scope using `TCS_REST_URL`, `TCS_TENANT_ID`,
 `TCS_PROJECT_ID`, `TCS_ENV_ID`, and `TCS_APP_ID`.
 
 ```bash

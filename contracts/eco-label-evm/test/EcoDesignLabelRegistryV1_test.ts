@@ -26,10 +26,15 @@ const artifact = JSON.parse(
 
 const provider = new JsonRpcProvider(
   Deno.env.get("ECO_LABEL_EVM_TEST_RPC_URL") ?? "http://127.0.0.1:18545",
+  undefined,
+  { cacheTimeout: -1 },
 );
 const [admin, algorithmAdmin, issuer, lifecycle, outsider] = await Promise.all(
   [0, 1, 2, 3, 4].map((index) => provider.getSigner(index)),
 );
+
+// Finish the initial RPC batch before per-test timer accounting begins.
+await provider.getBlockNumber();
 
 const bytes32 = (value: string) => keccak256(toUtf8Bytes(value));
 const txOptions = { gasLimit: 2_000_000 };
@@ -294,6 +299,8 @@ Deno.test("label lifecycle is governed and irreversible at terminal states", asy
     txOptions,
   )).wait();
   assertEquals((await contract.getLabel(input.labelId)).status, 4n);
+  assertEquals(await contract.revocationReasonHash(bytes32(input.labelId)), bytes32("reason"));
+  await assertRejects(() => contract.connect(lifecycle).revokeLabel.staticCall(input.labelId, bytes32("other")));
   await assertRejects(() =>
     contract.connect(lifecycle).resumeLabel.staticCall(input.labelId)
   );
@@ -312,12 +319,13 @@ Deno.test("supersede creates a new immutable label and links both records", asyn
     ...issueArgs(second),
     txOptions,
   )).wait();
-  await (await contract.connect(issuer).supersedeLabel(
+  await assertRejects(() => contract.connect(issuer).supersedeLabel.staticCall(first.labelId, second.labelId));
+  await (await contract.connect(admin).supersedeLabel(
     first.labelId,
     second.labelId,
     { gasLimit: 2_000_000 },
   )).wait();
-  await (await contract.connect(issuer).supersedeLabel(
+  await (await contract.connect(admin).supersedeLabel(
     first.labelId,
     second.labelId,
     { gasLimit: 2_000_000 },
@@ -478,6 +486,10 @@ Deno.test("a label expires only after its declared chain time", async () => {
   await assertRejects(() => contract.expireLabel.staticCall(input.labelId));
   await provider.send("evm_increaseTime", [121]);
   await provider.send("evm_mine", []);
+  const current = request("013-current");
+  await (await contract.connect(issuer).issueLabel(...issueArgs(current), txOptions)).wait();
+  await assertRejects(() => contract.supersedeLabel.staticCall(input.labelId, current.labelId));
+  await assertRejects(() => contract.supersedeLabel.staticCall(current.labelId, input.labelId));
   await (await contract.expireLabel(input.labelId, txOptions)).wait();
   assertEquals((await contract.getLabel(input.labelId)).status, 5n);
   await assertRejects(() =>
@@ -499,7 +511,7 @@ Deno.test("terminal revoked labels cannot be superseded", async () => {
     txOptions,
   )).wait();
   await assertRejects(() =>
-    contract.connect(issuer).supersedeLabel(
+    contract.connect(admin).supersedeLabel(
       first.labelId,
       request("014-B").labelId,
     )
@@ -567,3 +579,24 @@ for (const action of ["suspendLabel", "resumeLabel"] as const) {
     assertEquals((await contract.getLabel(input.labelId)).status, 5n);
   });
 }
+
+Deno.test("administrator handover retains a final administrator", async () => {
+  const contract = await deploy();
+  const role = await contract.DEFAULT_ADMIN_ROLE();
+  const first = await admin.getAddress();
+  const next = await lifecycle.getAddress();
+  await assertRejects(() => contract.revokeRole.staticCall(role, first));
+  await (await contract.grantRole(role, next, txOptions)).wait();
+  await (await contract.revokeRole(role, first, txOptions)).wait();
+  await assertRejects(() => contract.connect(lifecycle).revokeRole.staticCall(role, next));
+});
+
+Deno.test("identical issuance can be read back after rule suspension", async () => {
+  const contract = await deploy();
+  await registerAndActivate(contract);
+  const input = request("retry");
+  await (await contract.connect(issuer).issueLabel(...issueArgs(input), txOptions)).wait();
+  await (await contract.connect(algorithmAdmin).suspendAlgorithm(rule.algorithmId, txOptions)).wait();
+  assertEquals(await contract.connect(issuer).issueLabel.staticCall(...issueArgs(input)),
+    (await contract.getLabel(input.labelId)).payloadDigest);
+});

@@ -30,7 +30,6 @@ export function taskStatus(
   return async (c) => {
     try {
       const taskId = c.req.param("taskId");
-      const token = c.req.header("x-antchain-token") || "";
 
       if (!taskId) {
         return c.json({
@@ -43,7 +42,7 @@ export function taskStatus(
       // 未提供查询范围时，由 TCS 服务使用默认配置。
       const result = await BlockchainService.getPrivacyTaskStatus(
         taskId,
-        token,
+        undefined,
         {
           projectId: c.req.query("projectId"),
           envId: c.req.query("envId"),
@@ -54,7 +53,7 @@ export function taskStatus(
 
       return serviceResponse(c, result, code, message);
     } catch (error) {
-      console.error(log, error);
+      console.error(log);
       return c.json({
         success: false,
         code: "SERVER_ERROR",
@@ -68,7 +67,6 @@ export function callContract(code: string, log: string): Handler {
   return async (c) => {
     try {
       const body = await c.req.json();
-      const token = c.req.header("x-antchain-token") || "";
 
       // 验证必要字段
       if (!body.contractName || !body.methodSignature) {
@@ -90,11 +88,11 @@ export function callContract(code: string, log: string): Handler {
       };
 
       // 调用区块链服务执行合约方法
-      const result = await BlockchainService.callContract(callParams, token);
+      const result = await BlockchainService.callContract(callParams);
 
       return serviceResponse(c, result, code, "智能合约调用失败");
     } catch (error) {
-      console.error(log, error);
+      console.error(log);
       return c.json({
         success: false,
         code: "SERVER_ERROR",

@@ -1,50 +1,28 @@
-import { Context, MiddlewareHandler } from "../deps.ts";
-import { BlockchainService } from "../services/blockchain.ts";
+import type { MiddlewareHandler } from "../deps.ts";
 
-/**
- * 认证中间件
- * 验证请求中的认证token并将其附加到上下文
- */
-export const authMiddleware: MiddlewareHandler = async (c, next) => {
-  try {
-    // 从请求头获取token
-    let token: string | null = c.req.header('x-antchain-token') || null;
-    
-    if (!token) {
-      // 如果没有提供token，尝试获取一个新的token
-      token = await BlockchainService.getAuthToken();
+export type AuthorizeCaller = (
+  request: Request,
+  scope: "admin" | "node",
+) => boolean | Promise<boolean>;
+
+export function authMiddleware(
+  scope: "admin" | "node",
+  authorize?: AuthorizeCaller,
+): MiddlewareHandler {
+  return async (c, next) => {
+    let allowed = false;
+    try {
+      allowed = (await authorize?.(c.req.raw, scope)) === true;
+    } catch {
+      // A failed identity check cannot authorize a service operation.
     }
-    
-    if (!token) {
+    if (!allowed) {
       return c.json({
         success: false,
         code: "UNAUTHORIZED",
-        message: "认证失败，无法获取访问令牌"
+        message: "调用方未获授权",
       }, 401);
     }
-    
-    // 验证token有效性
-    const isValid = await BlockchainService.validateToken(token);
-    if (!isValid) {
-      return c.json({
-        success: false,
-        code: "INVALID_TOKEN",
-        message: "认证令牌无效或已过期"
-      }, 401);
-    }
-    
-    // 将token添加到上下文中供后续使用
-    c.set('token', token);
-    c.set('authenticated', true);
-    
-    // 继续处理请求
     await next();
-  } catch (error) {
-    console.error("Authentication middleware error:", error);
-    return c.json({
-      success: false,
-      code: "AUTH_ERROR",
-      message: "认证过程中发生错误"
-    }, 500);
-  }
-}; 
+  };
+}

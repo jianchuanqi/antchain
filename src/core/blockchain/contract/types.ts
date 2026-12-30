@@ -27,6 +27,7 @@ export interface ContractMethodParams {
 export interface ContractDeployParams {
   contractName: string;
   contractCode: string;
+  gas?: number;
   constructorParams?: any[];
   sourceCodeType?: 'SOLIDITY' | 'RUST' | 'GO';
 } 

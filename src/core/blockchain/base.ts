@@ -42,6 +42,7 @@ export async function sendRequest(
   body?: any
 ): Promise<Response> {
   const options: RequestInit = {
+    signal: AbortSignal.timeout(30_000),
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined

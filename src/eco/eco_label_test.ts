@@ -1054,3 +1054,32 @@ Deno.test("pending and failed issuance never authorize a revocation retry", asyn
   await reject();
   assertEquals(ledger.anchors.length, before);
 });
+
+Deno.test("label list reuses one rule digest per request and keeps order", async () => {
+  const { service, labelId } = await issuedService();
+  for (let i = 1; i < 18; i++) {
+    const task = await service.submitEvaluation({
+      ...product,
+      productId: String(i),
+    }, algorithm.id);
+    await service.executeTask(task.id);
+    await service.issueLabel(task.id);
+  }
+  const original = crypto.subtle.digest;
+  let count = 0;
+  crypto.subtle.digest = function (algorithm, data) {
+    count++;
+    return original.call(this, algorithm, data);
+  };
+  try {
+    for (let i = 1; i <= 2; i++) {
+      const rows = await service.listLabels({ role: "admin" });
+      assertEquals(rows.length, 18);
+      assertEquals(rows[0].labelId, labelId);
+      assert(rows.every((row) => row.verification.algorithmCommitment));
+      assertEquals(count, i * (18 * 3 + 1));
+    }
+  } finally {
+    crypto.subtle.digest = original;
+  }
+});

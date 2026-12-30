@@ -86,6 +86,12 @@ Deno.test("unified source has no cross-contract or algorithm mirror dependency",
   assert(!source.includes("ALGORITHM_MIRROR_ADMIN"));
   assert(source.includes("this.isAlgorithmActiveInternal"));
   assert(source.includes("parts.length == 16"));
+  const guard = source.indexOf("assert(sender == DEPLOYER_IDENTITY");
+  assert(guard > source.indexOf('this.requireIdentity(DEPLOYER_IDENTITY, "deployer")'));
+  assert(guard < source.indexOf("this.roles.setItem"));
+  const retry = source.indexOf("if (retry) return replacement");
+  assert(retry > source.indexOf("const replacement = this.issueInternal"));
+  assert(retry < source.indexOf("previous[9] = LABEL_SUPERSEDED"));
 });
 
 Deno.test("unified issue atomically requires the exact active rule", async () => {

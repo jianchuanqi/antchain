@@ -122,7 +122,7 @@ class UnifiedGateway {
     private readonly config: AntChainLiveConfig,
   ) {}
 
-  private async request(path: string, body: JsonRecord): Promise<ApiResponse> {
+  private async request(path: string, body: JsonRecord, refreshed = false): Promise<ApiResponse> {
     this.token ??= await this.provider.getToken();
     const response = await fetch(new URL(path, this.config.restUrl), {
       method: "POST",
@@ -132,9 +132,9 @@ class UnifiedGateway {
       body: JSON.stringify({ ...body, token: this.token }),
     });
     const parsed = await response.json() as JsonRecord;
-    if (String(parsed.code) === "202") {
+    if (String(parsed.code) === "202" && !refreshed) {
       this.token = await this.provider.getToken();
-      return await this.request(path, body);
+      return await this.request(path, body, true);
     }
     return {
       success: response.ok && parsed.success === true &&

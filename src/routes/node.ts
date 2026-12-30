@@ -12,7 +12,6 @@ const router = new Hono();
 router.post("/data/store", async (c) => {
   try {
     const body = await c.req.json();
-    const token = c.req.header('x-antchain-token') || '';
     
     if (!body.data) {
       return c.json({
@@ -26,7 +25,7 @@ router.post("/data/store", async (c) => {
     const dataString = typeof body.data === 'string' ? body.data : JSON.stringify(body.data);
     
     // 调用区块链服务存储数据
-    const result = await BlockchainService.storeData(dataString, token);
+    const result = await BlockchainService.storeData(dataString);
     
     if (result.success) {
       return c.json({
@@ -42,7 +41,7 @@ router.post("/data/store", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Store data error:", error);
+    console.error("Store data error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -58,7 +57,6 @@ router.post("/data/store", async (c) => {
 router.post("/data/query", async (c) => {
   try {
     const body = await c.req.json();
-    const token = c.req.header('x-antchain-token') || '';
     
     // 构建查询参数
     const queryParams = {
@@ -69,7 +67,7 @@ router.post("/data/query", async (c) => {
     };
     
     // 调用区块链服务查询数据
-    const result = await BlockchainService.queryData(queryParams, token);
+    const result = await BlockchainService.queryData(queryParams);
     
     if (result.success) {
       return c.json({
@@ -84,7 +82,7 @@ router.post("/data/query", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Query data error:", error);
+    console.error("Query data error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -109,7 +107,6 @@ router.post("/data/parse", async (c) => {
 router.get("/transactions/:txHash/status", async (c) => {
   try {
     const txHash = c.req.param('txHash');
-    const token = c.req.header('x-antchain-token') || '';
     
     if (!txHash) {
       return c.json({
@@ -120,7 +117,7 @@ router.get("/transactions/:txHash/status", async (c) => {
     }
     
     // 调用区块链服务查询交易状态
-    const result = await BlockchainService.getTransactionStatus(txHash, token);
+    const result = await BlockchainService.getTransactionStatus(txHash);
     
     if (result.success) {
       return c.json({
@@ -135,7 +132,7 @@ router.get("/transactions/:txHash/status", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Transaction status query error:", error);
+    console.error("Transaction status query error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -151,7 +148,6 @@ router.get("/transactions/:txHash/status", async (c) => {
 router.post("/privacy/tasks/:taskId/data", async (c) => {
   try {
     const taskId = c.req.param('taskId');
-    const token = c.req.header('x-antchain-token') || '';
     
     if (!taskId) {
       return c.json({
@@ -172,7 +168,7 @@ router.post("/privacy/tasks/:taskId/data", async (c) => {
     }
     
     // 调用区块链服务推送数据
-    const result = await BlockchainService.pushPrivacyData(taskId, body.data, token);
+    const result = await BlockchainService.pushPrivacyData(taskId, body.data);
     
     if (result.success) {
       return c.json({
@@ -188,7 +184,7 @@ router.post("/privacy/tasks/:taskId/data", async (c) => {
       }, Status.InternalServerError);
     }
   } catch (error) {
-    console.error("Push privacy data error:", error);
+    console.error("Push privacy data error:");
     return c.json({
       success: false,
       code: "SERVER_ERROR",
@@ -217,32 +213,13 @@ router.post("/contracts/call",
  * 节点健康检查
  * GET /api/node/health
  */
-router.get("/health", async (c) => {
-  try {
-    const token = c.req.header('x-antchain-token') || '';
-    
-    // 检查区块链连接状态
-    const tokenValid = await BlockchainService.validateToken(token);
-    
-    return c.json({
-      success: true,
-      data: {
-        status: tokenValid ? "healthy" : "degraded",
-        blockchain: {
-          connected: tokenValid,
-          lastCheck: new Date().toISOString()
-        },
-        timestamp: new Date().toISOString()
-      }
-    });
-  } catch (error) {
-    console.error("Health check error:", error);
-    return c.json({
-      success: false,
-      code: "HEALTH_CHECK_FAILED",
-      message: "健康检查失败"
-    }, Status.InternalServerError);
-  }
-});
+router.get("/health", (c) => c.json({
+  success: true,
+  data: {
+    status: "healthy",
+    blockchain: { connected: null },
+    timestamp: new Date().toISOString(),
+  },
+}));
 
 export { router as nodeRouter }; 

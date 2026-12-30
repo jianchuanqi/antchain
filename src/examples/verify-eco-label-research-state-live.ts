@@ -93,6 +93,7 @@ const gatewayQuery = async (body: JsonRecord): Promise<JsonRecord> => {
     {
       method: "POST",
       redirect: "error",
+      signal: AbortSignal.timeout(config.receiptTimeoutMs),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         accessId: config.accessId,

@@ -225,6 +225,9 @@ export class TcsClient {
     path: string,
     options: TcsRequestOptions = {},
   ): Promise<TcsResponse<T>> {
+    if (!this.config.restUrl.trim() || !(options.tenantId ?? this.config.tenantId).trim()) {
+      throw new Error("TCS endpoint and tenant are required");
+    }
     const url = new URL(path, this.config.restUrl);
     for (const [key, value] of Object.entries(options.query || {})) {
       if (value !== undefined && value !== null) {
