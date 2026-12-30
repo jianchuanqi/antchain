@@ -26,10 +26,15 @@ const artifact = JSON.parse(
 
 const provider = new JsonRpcProvider(
   Deno.env.get("ECO_LABEL_EVM_TEST_RPC_URL") ?? "http://127.0.0.1:18545",
+  undefined,
+  { cacheTimeout: -1 },
 );
 const [admin, algorithmAdmin, issuer, lifecycle, outsider] = await Promise.all(
   [0, 1, 2, 3, 4].map((index) => provider.getSigner(index)),
 );
+
+// Finish the initial RPC batch before per-test timer accounting begins.
+await provider.getBlockNumber();
 
 const bytes32 = (value: string) => keccak256(toUtf8Bytes(value));
 const txOptions = { gasLimit: 2_000_000 };
