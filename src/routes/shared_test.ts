@@ -12,6 +12,7 @@ for (
   })
 ) {
   Deno.test(role + " task status and contract requests", async () => {
+    const caller = crypto.randomUUID();
     const app = new Hono();
     const prefix = "/api/" + role;
     app.use(
@@ -19,7 +20,7 @@ for (
       authMiddleware(
         role === "admin" ? "admin" : "node",
         (request, scope) =>
-          scope === role && request.headers.get("authorization") === "fake",
+          scope === role && request.headers.get("authorization") === caller,
       ),
     );
     app.route(prefix, router);
@@ -51,7 +52,7 @@ for (
       status: number,
       expected: ApiResponse,
       args?: unknown[],
-      token = "fake",
+      token: string = caller,
       error?: string,
     ) {
       const res = await app.request(prefix + path, {
@@ -76,7 +77,7 @@ for (
       service.getPrivacyTaskStatus = (...args) => reply("status", ...args);
       service.callContract = (...args) => reply("call", ...args);
       const missing = await app.request(prefix + "/privacy/tasks//status", {
-        headers: { "authorization": "fake" },
+        headers: { "authorization": caller },
       });
       assertEquals(missing.status, 404);
       assertEquals(calls, []);
@@ -152,7 +153,7 @@ for (
           failure("MISSING_FIELDS", "合约名称和方法签名是必填字段"),
         );
       }
-      await check(contract, "{", 500, serverError, undefined, "fake", callLog);
+      await check(contract, "{", 500, serverError, undefined, caller, callLog);
       for (const isTask of [true, false]) {
         const path = isTask ? task : contract;
         const payload = isTask ? undefined : body;
@@ -197,7 +198,7 @@ for (
           500,
           serverError,
           args,
-          "fake",
+          caller,
           isTask
             ? admin
               ? "Get task status error:"
