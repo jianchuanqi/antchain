@@ -7,6 +7,9 @@ import {
   StorageMap,
 } from "@antchain/myassembly";
 
+// Pin the reviewed deployer in the release source before compiling a new target.
+const DEPLOYER_IDENTITY = "";
+
 const ROLE_DEFAULT_ADMIN = "DEFAULT_ADMIN";
 const ROLE_ALGORITHM_ADMIN = "ALGORITHM_ADMIN";
 const ROLE_LABEL_ISSUER = "LABEL_ISSUER";
@@ -54,7 +57,9 @@ export default class EcoDesignLabelRegistry extends BaseContract {
   @EXPORT
   public initialize(): void {
     assert(!this.initialized.getData(), "ALREADY_INITIALIZED");
+    this.requireIdentity(DEPLOYER_IDENTITY, "deployer");
     const sender = my.getSender().str;
+    assert(sender == DEPLOYER_IDENTITY, "ACCESS_DENIED");
     this.roles.setItem(this.roleKey(ROLE_DEFAULT_ADMIN, sender), "1");
     this.roles.setItem(this.roleKey(ROLE_ALGORITHM_ADMIN, sender), "1");
     this.roles.setItem(this.roleKey(ROLE_LABEL_ISSUER, sender), "1");
@@ -370,8 +375,10 @@ export default class EcoDesignLabelRegistry extends BaseContract {
     this.requireRole(ROLE_LABEL_ISSUER);
     this.requireRole(ROLE_LABEL_LIFECYCLE_ADMIN);
     const previous = this.requireLabelParts(previousLabelId);
+    const retry = previous[9] == LABEL_SUPERSEDED && previous[15] == labelId &&
+      this.labels.hasItem(labelId);
     assert(
-      previous[9] == LABEL_ACTIVE || previous[9] == LABEL_SUSPENDED,
+      retry || previous[9] == LABEL_ACTIVE || previous[9] == LABEL_SUSPENDED,
       "TERMINAL_STATE",
     );
     assert(previousLabelId != labelId, "INVALID_ARGUMENT");
@@ -388,6 +395,7 @@ export default class EcoDesignLabelRegistry extends BaseContract {
       expiresAt,
       previousLabelId,
     );
+    if (retry) return replacement;
     previous[9] = LABEL_SUPERSEDED;
     previous[12] = my.getBlockTimeStamp().toString();
     previous[15] = labelId;
