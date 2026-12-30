@@ -1,12 +1,17 @@
 /** Stable serialisation prevents key insertion order from changing commitments. */
 export function canonicalJson(value: unknown): string {
+  if (value === undefined) throw new TypeError("Expected a JSON value");
   if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (Array.isArray(value)) {
+    return `[${
+      Array.from(value, (item) => canonicalJson(item ?? null)).join(",")
+    }]`;
+  }
   const record = value as Record<string, unknown>;
   return `{${
-    Object.keys(record).sort().map((key) =>
-      `${JSON.stringify(key)}:${canonicalJson(record[key])}`
-    ).join(",")
+    Object.keys(record).filter((key) => record[key] !== undefined).sort().map((
+      key,
+    ) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")
   }}`;
 }
 
