@@ -492,11 +492,17 @@ export class EcoLabelService {
     const visible = [...this.labels.values()].filter((label) =>
       this.canViewEnterprise(viewer, label.enterpriseId)
     );
-    return await Promise.all(
-      visible.map((label) =>
-        this.publicView(label, this.requireTask(label.taskId))
-      ),
-    );
+    const hashes = new Map<AlgorithmVersion, Promise<string>>();
+    const rows: PublicLabelView[] = [];
+    const batchSize = 16;
+    for (let i = 0; i < visible.length; i += batchSize) {
+      rows.push(...await Promise.all(
+        visible.slice(i, i + batchSize).map((label) =>
+          this.publicView(label, this.requireTask(label.taskId), hashes)
+        ),
+      ));
+    }
+    return rows;
   }
 
   getTask(taskId: string, viewer: ViewerContext): unknown {
@@ -554,18 +560,21 @@ export class EcoLabelService {
   private async publicView(
     label: EcoLabel,
     task: EvaluationTask,
+    hashes?: Map<AlgorithmVersion, Promise<string>>,
   ): Promise<PublicLabelView> {
     const algorithm = this.requireAlgorithm(label.algorithmId);
     const verifyUrl = `${this.publicBaseUrl.replace(/\/$/, "")}/verify/${
       encodeURIComponent(label.id)
     }`;
-    const expectedAlgorithmHash = await sha256({
+    const digest = hashes?.get(algorithm) ?? sha256({
       id: algorithm.id,
       version: algorithm.version,
       name: algorithm.name,
       ...(algorithm.schemeId ? { schemeId: algorithm.schemeId } : {}),
       metrics: algorithm.metrics,
     });
+    hashes?.set(algorithm, digest);
+    const expectedAlgorithmHash = await digest;
     const expectedEvidenceHash = await sha256({
       taskId: label.evidence.taskId,
       sandboxType: label.evidence.sandboxType,
