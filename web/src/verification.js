@@ -10,3 +10,9 @@ export function verificationText(body, id) {
   if (!valid) return `${summary}，本地完整性校验未通过`
   return `本地完整性校验通过，${checks.ledgerConfirmed === true ? '链上已确认' : '未确认链上存证'}`
 }
+
+export function canRevokeLabel(label) {
+  // Failed issuance is CHAIN_FAILED. A failed anchor on PENDING_CHAIN is a legacy revocation retry.
+  if (label?.status === 'PENDING_CHAIN') return label.ledger?.status === 'FAILED'
+  return ['ACTIVE', 'SUSPENDED', 'EXPIRED'].includes(label?.status)
+}

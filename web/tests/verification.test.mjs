@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { verificationText } from '../src/verification.js'
+import { canRevokeLabel, verificationText } from '../src/verification.js'
 
 test('only matching active labels with all local checks can pass', () => {
   const verification = { inputCommitment: true, algorithmCommitment: true, resultCommitment: true, evidenceHashConsistent: true, ledgerConfirmed: false }
@@ -10,4 +10,17 @@ test('only matching active labels with all local checks can pass', () => {
   for (const change of [{ status: 'REVOKED' }, { status: 'EXPIRED' }, { labelId: 'other' }, { ledger: { status: 'FAILED' } }, { verification: {} }, { verification: { ...verification, resultCommitment: false } }]) {
     assert.doesNotMatch(show(change), /校验通过/)
   }
+})
+
+test('revocation is available after issuance and disabled while awaiting confirmation', () => {
+  assert.equal(canRevokeLabel({ status: 'ACTIVE', ledger: { status: 'CONFIRMED' } }), true)
+  assert.equal(canRevokeLabel({ status: 'PENDING_CHAIN', ledger: { status: 'PENDING' } }), false)
+  for (const status of ['PENDING', 'CHAIN_FAILED', 'PENDING_REVOCATION', 'REVOKED']) {
+    assert.equal(canRevokeLabel({ status }), false, status)
+  }
+})
+
+test('a failed revocation can still be retried for a legacy label', () => {
+  assert.equal(canRevokeLabel({ status: 'PENDING_CHAIN', ledger: { status: 'FAILED' } }), true)
+  assert.equal(canRevokeLabel({ status: 'CHAIN_FAILED', ledger: { status: 'FAILED' } }), false)
 })
