@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("guard", Path(__file__).with_name("sscm_pr_guard.py"))
 guard = importlib.util.module_from_spec(spec)
@@ -105,6 +106,45 @@ class Policy(unittest.TestCase):
             self.assertRaises(guard.Rejected, guard.compare, Counter(a=2), got)
         guard.compare(Counter(a=2), Counter(a=2, b=1))
 
+    def test_candidate_artifacts(self):
+        for abi, package in [(b"interface", b"candidate"), (b"changed", b"candidate"),
+                             (b"interface", b"")]:
+            with self.subTest(abi=abi, package=package), tempfile.TemporaryDirectory() as td:
+                checkout = Path(td) / "checkout"
+                contract = checkout / "contracts/eco-label"
+                release = contract / "releases/unified-myfish-v1-20260813-r3"
+                frozen = release / "unified-registry"
+                frozen.mkdir(parents=True)
+                (frozen / "index.ts").write_bytes(b"old")
+                (frozen / "index.abi").write_bytes(b"interface")
+                (frozen / "index.wasc").write_bytes(b"original")
+                digest = guard.hashlib.sha256(b"original").hexdigest()
+                (release / "SHA256SUMS").write_text(digest + "  unified-registry/index.wasc")
+                unified = contract / "unified-registry"
+                (unified / "assembly").mkdir(parents=True)
+                (unified / "assembly/index.ts").write_bytes(b"new")
+                (unified / "config").mkdir()
+                base = {}
+                for name in ("package.json", "tsconfig.json", "config/myfish.js"):
+                    (unified / name).write_bytes(b"config")
+                    base["contracts/eco-label/unified-registry/" + name] = ("100644", "fixture")
+
+                def compile_fixture(build, command, env):
+                    if command[-1] == "compile":
+                        self.assertEqual((build / "assembly/index.ts").read_bytes(), b"new")
+                        (build / "dist").mkdir()
+                        (build / "dist/index.abi").write_bytes(abi)
+                        (build / "dist/index.wasc").write_bytes(package)
+
+                with patch.object(guard, "blob_bytes", return_value=b"config"), \
+                        patch.object(guard, "run", compile_fixture):
+                    if abi == b"interface" and package:
+                        guard.prepare_contract(checkout, {}, base)
+                        self.assertEqual((unified / "dist/index.wasc").read_bytes(), package)
+                    else:
+                        self.assertRaises(guard.Rejected, guard.prepare_contract, checkout, {}, base)
+                self.assertEqual((frozen / "index.wasc").read_bytes(), b"original")
+
     def test_failure_stops(self):
         self.assertRaises(guard.Rejected, guard.run, ".", ["git", "not-a-command"], {})
 
@@ -148,6 +188,28 @@ class History(unittest.TestCase):
 
     def test_normal(self):
         guard.audit(self.base, self.add("file", "ok"), [])
+
+    def test_reviewed_header(self):
+        old, new = guard.OLD_HEADER, guard.NEW_HEADER
+        base = self.add("a_test.ts", old)
+        guard.audit(base, self.add("a_test.ts", new), [])
+        for content in (new.replace("fake", "other"), new + "\n" + new, old + "\n" + new,
+                        new + " " + fake()):
+            git("checkout", "-q", "--detach", base)
+            self.assertRaises(guard.Rejected, guard.audit, base, self.add("a_test.ts", content), [])
+        git("checkout", "-q", "--detach", base)
+        self.assertRaises(guard.Rejected, guard.audit, base, self.add("b_test.ts", new), [])
+        git("checkout", "-q", "--detach", base)
+        self.add("other_test.ts", old)
+        self.add("other_test.ts", new)
+        self.assertRaises(guard.Rejected, guard.audit, base, self.add("other_test.ts", None), [])
+
+    def test_frozen_history(self):
+        path = guard.RELEASES + "fixture/index.ts"
+        base = self.add(path, "original")
+        self.add(path, "changed")
+        self.assertRaisesRegex(guard.Rejected, "frozen", guard.audit, base,
+                               self.add(path, "original"), [])
 
     def test_deleted_secret(self):
         self.add("config", fake())
